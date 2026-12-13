@@ -14,21 +14,20 @@ export CGO_ENABLED=0
 if command -v go-winres >/dev/null 2>&1; then
   NUM="$(echo "$VERSION" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true)"
   go run ./tools/genicon winres
-  go-winres make --in winres/winres.json --out cmd/mcloudmount/rsrc --arch amd64,arm64 \
+  go-winres make --in winres/winres.json --out cmd/mcloudmount/rsrc --arch amd64 \
     ${NUM:+--product-version "$NUM" --file-version "$NUM"}
 fi
 
 go vet ./...
 go test -p 1 ./...
 
-rm -rf dist && mkdir -p dist
-for ARCH in amd64 arm64; do
-  OUT="dist/mcloudmount-windows-${ARCH}"
-  mkdir -p "$OUT"
-  GOOS=windows GOARCH=$ARCH go build -trimpath -ldflags "${LDFLAGS} -H windowsgui" -o "$OUT/mcloudmount.exe" ./cmd/mcloudmount
-  GOOS=windows GOARCH=$ARCH go build -trimpath -ldflags "${LDFLAGS}" -o "$OUT/mcloudmount-cli.exe" ./cmd/mcloudmount
-  cp README.md LICENSE "$OUT/"
-  (cd dist && zip -qr "mcloudmount-${VERSION}-windows-${ARCH}.zip" "mcloudmount-windows-${ARCH}")
-done
+mkdir -p dist
+ARCH=amd64
+OUT="dist/mcloudmount-windows-${ARCH}"
+mkdir -p "$OUT"
+GOOS=windows GOARCH=$ARCH go build -trimpath -ldflags "${LDFLAGS} -H windowsgui" -o "$OUT/mcloudmount.exe" ./cmd/mcloudmount
+GOOS=windows GOARCH=$ARCH go build -trimpath -ldflags "${LDFLAGS}" -o "$OUT/mcloudmount-cli.exe" ./cmd/mcloudmount
+cp README.md LICENSE "$OUT/"
+(cd "$OUT" && zip -q -FS "../mcloudmount-${VERSION}-windows-${ARCH}.zip" mcloudmount.exe mcloudmount-cli.exe README.md LICENSE)
 (cd dist && sha256sum ./*.zip > SHA256SUMS.txt)
 ls -lh dist

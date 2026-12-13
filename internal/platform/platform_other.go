@@ -41,3 +41,5 @@ func OpenURL(u string) error { return exec.Command(opener(), u).Start() }
 
 // Alert 在非 Windows 系统上输出到标准错误。
 func Alert(title, msg string) { _, _ = os.Stderr.WriteString(title + ": " + msg + "\n") }
+
+func PickFolder(context.Context) (string, error) { return "", os.ErrInvalid }

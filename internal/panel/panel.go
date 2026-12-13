@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"mcloudmount/internal/backup"
 	"mcloudmount/internal/cloud"
 	"mcloudmount/internal/config"
 	"mcloudmount/internal/icon"
@@ -41,6 +42,7 @@ var indexHTML []byte
 
 // Options 是面板参数。
 type Options struct {
+	Backups *backup.Manager
 	Store   *config.Store
 	Service *service.Service
 	Logs    *logx.Ring
@@ -126,6 +128,8 @@ func (p *Panel) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login/send", p.loginSend)
 	mux.HandleFunc("POST /api/login/verify", p.loginVerify)
 	mux.HandleFunc("POST /api/logout", p.logout)
+	mux.HandleFunc("GET /api/backups", p.backups)
+	mux.HandleFunc("POST /api/backups/{action}", p.backups)
 	mux.HandleFunc("GET /api/files", p.files)
 	mux.HandleFunc("POST /api/files/rename", p.rename)
 	mux.HandleFunc("POST /api/files/mkdir", p.mkdir)
@@ -682,6 +686,7 @@ func (p *Panel) getSettings(w http.ResponseWriter, r *http.Request) {
 		"webdav_user":         cfg.Mount.DavUser,
 		"webdav_password":     cfg.Mount.DavPassword,
 		"log_level":           cfg.LogLevel,
+		"log_dir":             filepath.Join(config.LegacyDir(), "logs"),
 		"config_dir":          config.Dir(),
 		"version":             p.o.Version,
 	})
@@ -789,5 +794,43 @@ func (p *Panel) quit(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(200 * time.Millisecond)
 			p.o.Quit()
 		}()
+	}
+}
+
+func (p *Panel) backups(w http.ResponseWriter, r *http.Request) {
+	if !p.requireLogin(w) {
+		return
+	}
+	m := p.o.Backups
+	if m == nil {
+		writeErr(w, 503, "备份服务未启动")
+		return
+	}
+	switch action := r.PathValue("action"); action {
+	case "":
+		tasks, err := m.List()
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, tasks)
+	case "pick":
+		local, err := platform.PickFolder(r.Context())
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"local": local})
+	default:
+		var t backup.Task
+		if err := readJSON(r, &t); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err := m.Apply(action, t); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, ok)
 	}
 }

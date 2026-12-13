@@ -23,6 +23,7 @@ import (
 
 	"mcloudmount/internal/cloud"
 	"mcloudmount/internal/config"
+	"mcloudmount/internal/transfer"
 	"mcloudmount/internal/vfs"
 )
 
@@ -382,7 +383,7 @@ func (f *FS) moveEntry(ctx context.Context, src vfs.Entry, dstParent vfs.Entry, 
 		if src.Name == dstName {
 			return nil
 		}
-		if err := f.retryConsistency(ctx, func() error { return f.c.Rename(ctx, src.ID, dstName) }); err != nil {
+		if err := transfer.Retry(ctx, f.ConsistencyWait, func() error { return f.c.Rename(ctx, src.ID, dstName) }); err != nil {
 			return err
 		}
 		f.v.Moved(src, dstParent.ID, dstName)
@@ -408,35 +409,12 @@ func (f *FS) moveEntry(ctx context.Context, src vfs.Entry, dstParent vfs.Entry, 
 	}
 	cur = f.v.Moved(cur, dstParent.ID, cur.Name)
 	if cur.Name != dstName {
-		if err := f.retryConsistency(ctx, func() error { return f.c.Rename(ctx, cur.ID, dstName) }); err != nil {
+		if err := transfer.Retry(ctx, f.ConsistencyWait, func() error { return f.c.Rename(ctx, cur.ID, dstName) }); err != nil {
 			return err
 		}
 		f.v.Moved(cur, dstParent.ID, dstName)
 	}
 	return nil
-}
-
-// retryConsistency 重试因服务端最终一致性导致的冲突/找不到。
-func (f *FS) retryConsistency(ctx context.Context, op func() error) error {
-	deadline := time.Now().Add(f.ConsistencyWait)
-	delay := 200 * time.Millisecond
-	for {
-		err := op()
-		if err == nil {
-			return nil
-		}
-		if !(cloud.IsKind(err, cloud.KindConflict) || cloud.IsKind(err, cloud.KindNotFound)) || time.Now().After(deadline) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-		}
-		if delay < 2*time.Second {
-			delay *= 2
-		}
-	}
 }
 
 // OpenFile 打开文件或目录。写入模式返回暂存到本地临时文件的句柄，Close 时上传。
@@ -532,79 +510,6 @@ func validName(name string) error {
 }
 
 // ---------------------------------------------------------------- 上传与替换
-
-// commitUpload 把暂存内容上传为 parent/name；existing 非空时安全替换旧文件。
-func (f *FS) commitUpload(ctx context.Context, parentID, name, display string, existing *vfs.Entry, src io.ReaderAt, size int64, sum string) error {
-	parent := vfs.Entry{ID: parentID}
-	start := time.Now()
-	uploadName := name
-	if existing != nil {
-		uploadName = tmpPrefix + config.RandomString(8) + "_" + name
-	}
-	res, err := f.c.Upload(ctx, cloud.UploadRequest{ParentID: parent.ID, Name: uploadName, Size: size, SHA256: sum, Source: src})
-	if err != nil {
-		return err
-	}
-	newEntry := vfs.Entry{ID: res.FileID, ParentID: parent.ID, Name: res.Name, Size: size, Mod: time.Now(), Created: time.Now(), Hash: sum}
-	if existing == nil && res.Name != name {
-		// 缓存里没有、云端却已有同名文件（被自动改名）：按替换处理
-		f.v.Invalidate(parent.ID)
-		old, ok, lerr := f.v.Lookup(ctx, parent.ID, name)
-		if lerr == nil && ok && !old.IsDir && old.ID != res.FileID {
-			existing = &old
-		} else {
-			f.v.Added(newEntry)
-			slog.Warn("同名文件已存在，云端自动改名", "want", name, "got", res.Name)
-			return nil
-		}
-	}
-	if existing != nil {
-		if err := f.swapIn(ctx, parent, name, newEntry, *existing); err != nil {
-			return err
-		}
-	} else {
-		f.v.Added(newEntry)
-	}
-	mode := "上传"
-	if res.Rapid {
-		mode = "秒传"
-	}
-	slog.Info(mode+"完成", "path", display, "size", size, "elapsed", time.Since(start).Round(time.Millisecond))
-	return nil
-}
-
-// swapIn 用 newEntry 替换 old：旧文件改为备份名 -> 新文件改为目标名 -> 删除备份。
-// 任一步失败都会尽量还原旧文件并清理新上传的临时文件。
-func (f *FS) swapIn(ctx context.Context, parent vfs.Entry, name string, newEntry, old vfs.Entry) error {
-	bg := context.WithoutCancel(ctx)
-	backup := backupPrefix + config.RandomString(8) + "_" + name
-	if err := f.c.Rename(ctx, old.ID, backup); err != nil {
-		f.discard(bg, newEntry)
-		return err
-	}
-	err := f.retryConsistency(bg, func() error { return f.c.Rename(bg, newEntry.ID, name) })
-	if err != nil {
-		if rerr := f.c.Rename(bg, old.ID, old.Name); rerr != nil {
-			slog.Error("替换失败且无法还原旧文件，旧内容保留为备份", "backup", backup, "error", rerr)
-		}
-		f.discard(bg, newEntry)
-		f.v.Invalidate(parent.ID)
-		return err
-	}
-	if terr := f.c.Trash(bg, []string{old.ID}); terr != nil {
-		slog.Warn("新文件已生效，但旧文件备份未能移入回收站", "backup", backup, "error", terr)
-	}
-	f.v.Removed(old)
-	newEntry.Name = name
-	f.v.Added(newEntry)
-	return nil
-}
-
-func (f *FS) discard(ctx context.Context, e vfs.Entry) {
-	if err := f.c.Trash(ctx, []string{e.ID}); err != nil {
-		slog.Warn("无法清理失败上传的临时文件", "name", e.Name, "error", err)
-	}
-}
 
 // ---------------------------------------------------------------- 文件信息
 

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"mcloudmount/internal/vfs"
+	"mcloudmount/internal/transfer"
 )
 
 // ---------------------------------------------------------------- 待上传文件
@@ -354,24 +354,6 @@ func (f *FS) flush(p *placeholder) {
 
 // uploadEntry 把条目上传到云端，必要时替换同名文件。
 func (f *FS) uploadEntry(ctx context.Context, p *placeholder) error {
-	existing, ok, err := f.v.Lookup(ctx, p.parentID, p.name)
-	if err != nil {
-		return err
-	}
-	var ex *vfs.Entry
-	if ok {
-		if existing.IsDir {
-			return fmt.Errorf("已存在同名文件夹 %q", existing.Name)
-		}
-		if !p.replace {
-			return nil // 新建空文件，但云端已有同名文件（例如被其他客户端创建）
-		}
-		if existing.Size == p.size && existing.Hash != "" && strings.EqualFold(existing.Hash, p.sum) {
-			slog.Info("内容未变化，跳过上传", "path", p.path)
-			return nil
-		}
-		ex = &existing
-	}
 	var src io.ReaderAt = strings.NewReader("")
 	if p.local != "" {
 		fh, err := os.Open(p.local)
@@ -381,7 +363,7 @@ func (f *FS) uploadEntry(ctx context.Context, p *placeholder) error {
 		defer fh.Close()
 		src = fh
 	}
-	return f.commitUpload(ctx, p.parentID, p.name, p.path, ex, src, p.size, p.sum)
+	return (&transfer.Writer{Cloud: f.c, Index: f.v, Wait: f.ConsistencyWait}).Put(ctx, p.parentID, p.name, p.path, src, p.size, p.sum, p.replace, nil)
 }
 
 // giveUp 多次重试仍失败：把本地副本移到 failed 目录保存，并记录下来供界面显示。

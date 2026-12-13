@@ -30,7 +30,7 @@ const usage = `mCloudMount %s —— 把移动云盘挂载为本地盘符
   version                         显示版本
   help                            显示本帮助
 
-配置与日志目录: %s（可用环境变量 MCLOUDMOUNT_HOME 修改）
+数据目录: %s（可用环境变量 MCLOUDMOUNT_HOME 修改）
 `
 
 func main() {

@@ -139,7 +139,7 @@
     .app { grid-template-columns: 1fr; }
     aside { position: static; height: auto; flex-direction: row; align-items: center; padding: 12px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
     .brand { padding: 0 8px 0 0; } .brand small { display: none; }
-    nav { display: flex; gap: 4px; } nav a { padding: 8px 10px; white-space: nowrap; }
+    nav { display: flex; overflow-x:auto; gap: 4px; } nav a { padding: 8px 10px; white-space: nowrap; }
     .side-foot { display: none; }
     main { padding: 18px 14px 60px; }
     td.date, th.date { display: none; }
@@ -163,6 +163,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         文件
       </a>
+      <a data-view="backups" href="#backups">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 18H6a5 5 0 0 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8h-1M12 21V11m-4 4 4-4 4 4"/></svg>
+        自动备份
+      </a>
       <a data-view="settings" href="#settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
         设置
@@ -177,7 +181,7 @@
       <header class="top">
         <div>
           <h1>概览</h1>
-          <div class="sub">把你的云盘当作本地磁盘使用</div>
+          <div class="sub">把你的云盘当作本地磁盘使用</div><div class="sub"><a href="#backups" id="backupSummary">自动备份</a></div>
         </div>
         <div class="chip" id="pill"><span class="dot" id="pillDot"></span><span id="pillText">读取中…</span></div>
       </header>
@@ -241,6 +245,21 @@
     </section>
 
     <!-- ================= 文件 ================= -->
+    <section id="view-backups" class="hidden">
+      <header class="top"><div><h1>自动备份</h1><div class="sub">单向上传到云盘，本地删除或移动后云端原件仍会保留。</div></div>
+        <button class="btn" id="backupNew">新建任务</button></header>
+      <div class="card hidden" id="backupEdit" style="margin-bottom:16px">
+        <h2 id="backupTitle"></h2>
+        <div class="row"><div class="field" style="flex:1"><label for="backupLocal">本地文件夹</label><input id="backupLocal" type="text" placeholder="D:\工作资料"></div><button id="backupPick" class="btn ghost">选择文件夹</button></div>
+        <div class="row" style="margin-top:12px"><div class="field" style="flex:1"><label for="backupRemote">云盘目录（不存在时自动创建）</label><input id="backupRemote" type="text" placeholder="/电脑备份/工作资料"></div><button id="backupBrowse" class="btn ghost">浏览云盘</button></div>
+        <div id="backupFolders" class="hidden" style="max-height:210px;overflow:auto;padding:12px 0"></div>
+        <div class="field" style="margin:12px 0"><label for="backupExclude">排除规则（每行一个文件名或相对路径，支持 * 和 ?）</label>
+        <textarea id="backupExclude" rows="3" placeholder="*.log&#10;缓存" style="font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface);color:inherit"></textarea></div>
+        <div class="sub">同路径文件内容不同时，会用本地版本替换云端版本。建议为每个任务单独选择目录。</div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="backupSave">保存任务</button><button id="backupCancel" class="btn ghost">取消</button></div>
+      </div>
+      <div id="backupTasks"></div>
+    </section>
     <section id="view-files" class="hidden">
       <header class="top">
         <div>
@@ -362,8 +381,8 @@
   // ---------- 路由 ----------
   function route() {
     const v = (location.hash || '#overview').slice(1);
-    const view = ['overview', 'files', 'settings'].includes(v) ? v : 'overview';
-    for (const name of ['overview', 'files', 'settings']) $('view-' + name).classList.toggle('hidden', name !== view);
+    const view = ['overview', 'files', 'backups', 'settings'].includes(v) ? v : 'overview';
+    for (const name of ['overview', 'files', 'backups', 'settings']) $('view-' + name).classList.toggle('hidden', name !== view);
     document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === view));
     if (view === 'files') loadFiles(false);
     if (view === 'settings') loadSettings();
@@ -431,8 +450,102 @@
     $('upList').innerHTML = rows.join('');
   }
 
+  let backupID = 0, backupTasks = [], backupUser = '';
+  function editBackup(t = {}) {
+    backupID = t.ID || 0;
+    $('backupTitle').textContent = backupID ? '编辑任务' : '新建任务';
+    $('backupLocal').value = t.Local || '';
+    $('backupRemote').value = t.Remote || '';
+    $('backupExclude').value = t.Exclude || '';
+    $('backupFolders').classList.add('hidden');
+    $('backupEdit').classList.remove('hidden');
+    $('backupLocal').focus();
+  }
+  $('backupNew').onclick = () => editBackup();
+  $('backupCancel').onclick = () => $('backupEdit').classList.add('hidden');
+  $('backupPick').onclick = async () => {
+    const btn = $('backupPick');
+    btn.disabled = true; btn.textContent = '等待选择…';
+    try {
+      const {local} = await api('/api/backups/pick', {});
+      if (local) {
+        $('backupLocal').value = local;
+        if (!$('backupRemote').value) $('backupRemote').value = '/电脑备份/' + local.split('\\').pop();
+      }
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false; btn.textContent = '选择文件夹';
+    }
+  };
+  let backupBrowseRequest = 0;
+  async function browseBackup(stack) {
+    const request = ++backupBrowseRequest;
+    const box = $('backupFolders');
+    box.classList.remove('hidden');
+    box.textContent = '正在加载云盘目录…';
+    try {
+      const {items} = await api('/api/files?folder=' + encodeURIComponent(stack.at(-1)?.id || '/'));
+      if (request !== backupBrowseRequest) return;
+      const dir = '/' + stack.map(x => x.name).join('/');
+      box.replaceChildren();
+      box.classList.remove('hidden');
+      function button(label, fn) {
+        const b = document.createElement('button');
+        b.className = 'btn ghost sm'; b.textContent = label; b.onclick = fn;
+        b.style.margin = '3px'; box.append(b);
+      }
+      if (stack.length) button('上一级', () => browseBackup(stack.slice(0,-1)));
+      button('选用 ' + dir, () => { $('backupRemote').value = dir; box.classList.add('hidden'); });
+      box.append(document.createElement('br'));
+      const folders = items.filter(x => x.is_dir);
+      folders.forEach(x => button(x.name + ' /', () => browseBackup([...stack,x])));
+      if (!folders.length) box.append(document.createTextNode('当前目录没有子文件夹，可选用当前目录。'));
+    } catch (e) {
+      if (request !== backupBrowseRequest) return;
+      box.textContent = '加载目录失败：' + e.message;
+      toast(e.message, true);
+    }
+  }
+  $('backupBrowse').onclick = () => browseBackup([]);
+  $('backupSave').onclick = () => act(async () => {
+    await api('/api/backups/save', {ID:backupID, Local:$('backupLocal').value, Remote:$('backupRemote').value, Exclude:$('backupExclude').value});
+    $('backupCancel').click();
+  }, '备份任务已保存');
+  $('backupTasks').onclick = e => {
+    const {id,action} = e.target.dataset;
+    const t = backupTasks.find(x => x.ID === Number(id));
+    if (!t || !action) return;
+    if (action === 'edit') return editBackup(t);
+    if (action === 'delete' && !confirm('删除任务 ' + t.Remote + ' 及其索引？本地和云盘文件都会保留。')) return;
+    act(async () => {
+      await api('/api/backups/' + action, {ID:t.ID});
+      if (backupID === t.ID && action === 'delete') $('backupCancel').click();
+    }, '操作成功');
+  };
+  async function refreshBackups(s) {
+    const user = s.logged_in ? s.account : '';
+    if (backupUser !== user) $('backupCancel').click();
+    backupUser = user;
+    $('backupNew').disabled = !user;
+    try { backupTasks = user ? await api('/api/backups') : []; }
+    catch(e) { $('backupTasks').textContent = e.message; return; }
+    const tasks = backupTasks;
+    $('backupSummary').textContent = '自动备份 · ' + (!user ? '请先登录' : tasks.length + ' 个任务 · ' + tasks.reduce((n,t) => n+t.Pending,0) + ' 项待处理 · ' + tasks.filter(t => t.Error || t.State === '等待重新登录').length + ' 个任务异常');
+    $('backupTasks').innerHTML = tasks.map(t => {
+      const button = (a,label) => '<button class="btn ghost sm" data-id="'+t.ID+'" data-action="'+a+'">'+label+'</button>';
+      return '<div class="card" style="overflow-wrap:anywhere"><h2>'+esc(t.Remote)+'<span class="chip">'+esc(t.State)+'</span></h2>' +
+        '<div>'+esc(t.Local)+'</div><div class="sub">待处理 '+t.Pending+' · 失败 '+t.Failed+' · 最近备份 '+(t.Last ? new Date(t.Last).toLocaleString() : '—')+'</div>' +
+        (t.Active ? '<div class="sub">处理中 '+t.Active+' 项 · '+fmtSize(t.Done)+' / '+fmtSize(t.Total)+'</div>' : '') +
+        (t.Error ? '<div style="color:var(--err)">'+esc(t.Error)+'</div>' : '') +
+        '<div class="row" style="margin-top:14px">'+button('edit','编辑')+
+        (t.Paused ? button('resume','恢复') : button('pause','暂停')+button('scan','立即扫描')+(t.Failed ? button('retry','重试失败项') : ''))+
+        button('delete','删除任务')+'</div></div>';
+    }).join('') || '<div class="card">'+(user ? '暂无任务。新建任务后即可开始备份，无需挂载盘符。' : '请先在概览页登录。')+'</div>';
+  }
+
   async function refreshStatus() {
-    try { renderStatus(await api('/api/status')); }
+    try { const s = await api('/api/status'); renderStatus(s); await refreshBackups(s); }
     catch (e) { setPill('err', '面板连接失败'); }
   }
 
@@ -648,7 +761,7 @@
       $('wdPass').dataset.v = s.webdav_password || '';
       $('wdPass').textContent = s.webdav_password ? '••••••' : '（首次挂载时生成）';
       $('wdShow').textContent = '显示';
-      $('cfgDir').textContent = '配置与日志目录：' + s.config_dir;
+      $('cfgDir').textContent = '数据目录：' + s.config_dir + '　日志目录：' + s.log_dir;
     } catch (e) { toast(e.message, true); }
   }
   $('autostartToggle').addEventListener('change', (e) => act(() => api('/api/settings', { autostart: e.target.checked }), e.target.checked ? '已开启开机自启' : '已关闭开机自启').then(loadSettings));

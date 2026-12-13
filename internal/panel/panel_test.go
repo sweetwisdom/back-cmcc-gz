@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"mcloudmount/internal/backup"
 	"mcloudmount/internal/cloud"
 	"mcloudmount/internal/cloud/cloudtest"
 	"mcloudmount/internal/config"
@@ -46,7 +47,12 @@ func setup(t *testing.T, loggedIn bool) *env {
 	cl.UserDomainURL = fake.UserURL()
 	cl.RetryBase = time.Millisecond
 	e := &env{t: t, fake: fake, store: store, quit: make(chan struct{}, 1)}
-	p := panel.New(panel.Options{
+	m, err := backup.Open(cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	p := panel.New(panel.Options{Backups: m,
 		Store: store, Service: service.New(store, cl), Logs: logx.NewRing(50), Version: "test",
 		Quit: func() { e.quit <- struct{}{} },
 	})
@@ -220,5 +226,26 @@ func TestSettingsAndQuit(t *testing.T) {
 	case <-e.quit:
 	case <-time.After(2 * time.Second):
 		t.Fatal("quit not called")
+	}
+}
+
+func TestBackupAPI(t *testing.T) {
+	e := setup(t, true)
+	body := map[string]any{"Local": t.TempDir(), "Remote": "/test"}
+	if w, _ := e.do("POST", "/api/backups/save", body, map[string]string{"X-MCM": ""}); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w, _ := e.do("POST", "/api/backups/save", body, nil); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	w, _ := e.do("GET", "/api/backups", nil, nil)
+	var tasks []backup.Task
+	if err := json.Unmarshal(w.Body.Bytes(), &tasks); err != nil || len(tasks) != 1 {
+		t.Fatal(w.Body.String())
+	}
+	for _, op := range []string{"pause", "resume", "scan", "retry", "delete"} {
+		if w, _ := e.do("POST", "/api/backups/"+op, tasks[0], nil); w.Code != 200 {
+			t.Fatal(op, w.Body.String())
+		}
 	}
 }

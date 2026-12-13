@@ -77,3 +77,35 @@ func TestValidDrive(t *testing.T) {
 		t.Fatal("RandomString")
 	}
 }
+
+func TestPortableMigration(t *testing.T) {
+	t.Setenv("MCLOUDMOUNT_HOME", "")
+	src, dst := t.TempDir(), t.TempDir()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := filepath.Join("uploads", "u", "put-1")
+	check(os.MkdirAll(filepath.Dir(filepath.Join(src, q)), 0700))
+	check(os.WriteFile(filepath.Join(src, q), []byte("abc"), 0600))
+	check(os.WriteFile(filepath.Join(src, "uploads", "u", "queue.json"), []byte(`[{"local":"put-1","size":3}]`), 0600))
+	config := filepath.Join(src, "config.json")
+	check(os.WriteFile(config, []byte(`{"account":{"phone":"1","token":"old"},"mount":{"drive":"Y:"}}`), 0600))
+	check(prepare(dst, src))
+	check(os.WriteFile(config, []byte(`{}`), 0600))
+	check(prepare(dst, src))
+	s, err := Open(filepath.Join(dst, "config.json"))
+	check(err)
+	if s.Account().Token != "old" || s.Get().Mount.Drive != "Y:" {
+		t.Fatal("迁移后配置丢失")
+	}
+	for _, root := range []string{src, dst} {
+		b, err := os.ReadFile(filepath.Join(root, q))
+		check(err)
+		if string(b) != "abc" {
+			t.Fatal("上传缓存错误")
+		}
+	}
+}

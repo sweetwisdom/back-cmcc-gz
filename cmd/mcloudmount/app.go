@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"mcloudmount/internal/backup"
 	"mcloudmount/internal/cloud"
 	"mcloudmount/internal/config"
 	"mcloudmount/internal/logx"
@@ -22,7 +23,7 @@ import (
 	"mcloudmount/internal/tray"
 )
 
-func logFile() string { return filepath.Join(config.Dir(), "logs", "mcloudmount.log") }
+func logFile() string { return filepath.Join(config.LegacyDir(), "logs", "mcloudmount.log") }
 
 func fatal(format string, a ...any) int {
 	msg := fmt.Sprintf(format, a...)
@@ -65,7 +66,12 @@ func runApp(args []string) int {
 	quitCh := make(chan struct{})
 	quit := func() { quitOnce.Do(func() { close(quitCh) }) }
 
-	p := panel.New(panel.Options{
+	backups, err := backup.Open(client)
+	if err != nil {
+		return fatal("无法打开备份数据库: %v", err)
+	}
+	defer backups.Close()
+	p := panel.New(panel.Options{Backups: backups,
 		Store: store, Service: svc, Logs: ring, Version: version,
 		TrayAvailable: tray.Running, Quit: quit,
 	})
@@ -80,6 +86,7 @@ func runApp(args []string) int {
 		}
 		return fatal("控制面板端口 %d 被其他程序占用，无法启动。\n可在 %s 中修改 panel_port。", port, store.Path())
 	}
+	backups.Start()
 	go func() {
 		if err := p.Serve(); err != nil {
 			slog.Error("控制面板异常退出", "error", err)

@@ -1,6 +1,6 @@
 // Package config 负责本地配置与登录态的读写。
 //
-// 配置文件默认位于 %APPDATA%\mCloudMount\config.json（可用 MCLOUDMOUNT_HOME 覆盖），
+// 配置文件默认位于 exe 同目录的 data/config.json（可用 MCLOUDMOUNT_HOME 覆盖），
 // 格式与旧版 Python 实现兼容：旧版登录态可以直接沿用，未知字段在写回时原样保留。
 package config
 
@@ -255,11 +255,18 @@ func RandomString(n int) string {
 	return string(out)
 }
 
-// Dir 返回配置目录：优先 MCLOUDMOUNT_HOME，否则 %APPDATA%\mCloudMount。
+// Dir 返回配置目录：优先 MCLOUDMOUNT_HOME，否则使用程序旁的 data。
 func Dir() string {
 	if base := os.Getenv("MCLOUDMOUNT_HOME"); base != "" {
+		if dir, err := filepath.Abs(base); err == nil {
+			return dir
+		}
 		return base
 	}
+	exe, _ := os.Executable()
+	return filepath.Join(filepath.Dir(exe), "data")
+}
+func LegacyDir() string {
 	if appdata := os.Getenv("APPDATA"); appdata != "" {
 		return filepath.Join(appdata, "mCloudMount")
 	}
@@ -284,6 +291,9 @@ type Store struct {
 func Open(path string) (*Store, error) {
 	if path == "" {
 		path = DefaultPath()
+		if err := prepare(Dir(), LegacyDir()); err != nil {
+			return nil, fmt.Errorf("无法初始化数据目录 %s，请检查写权限和迁移文件: %w", Dir(), err)
+		}
 	}
 	s := &Store{path: path, cfg: Default()}
 	raw, err := os.ReadFile(path)
@@ -392,3 +402,6 @@ func (s *Store) saveLocked() error {
 	restrictToOwner(s.path)
 	return nil
 }
+
+// Snapshot 固定后台传输的账号，避免切换账号时混用令牌。
+func (s *Store) Snapshot() *Store { return &Store{cfg: s.Get()} }

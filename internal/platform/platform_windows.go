@@ -464,3 +464,35 @@ func Alert(title, msg string) {
 	const mbIconError, mbSetForeground = 0x10, 0x10000
 	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(u16(msg))), uintptr(unsafe.Pointer(u16(title))), mbIconError|mbSetForeground)
 }
+
+// PickFolder 通过系统自带的 Windows Forms 打开原生目录选择框。
+func PickFolder(ctx context.Context) (string, error) {
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-STA", "-Command", `
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$d=New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description='选择要自动备份的本地文件夹'
+$owner=New-Object System.Windows.Forms.Form
+$owner.TopMost=$true
+$owner.ShowInTaskbar=$false
+$owner.StartPosition='CenterScreen'
+$owner.Opacity=0
+try {
+  $owner.Show()
+  $owner.Activate()
+  if($d.ShowDialog($owner) -eq 'OK'){[Console]::Write($d.SelectedPath)}
+} finally {
+  $d.Dispose()
+  $owner.Dispose()
+}`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	b, err := cmd.Output()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return "", fmt.Errorf("无法打开选择框，请手动输入路径: %s", strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return "", fmt.Errorf("无法打开选择框，请手动输入路径: %w", err)
+	}
+	return string(b), nil
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -169,6 +170,13 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.auth.check(w, r) {
+		// WebClient 会先发送不带认证的 PUT，再根据 401 重试。net/http 默认
+		// 最多丢弃 256 KiB 未读请求体，超过后会关闭连接，WebClient 此时
+		// 不再重试并报“网络名不再可用”。读完请求体以保持连接可复用。
+		// Expect: 100-continue 的客户端尚未发送正文，应直接接收认证挑战。
+		if r.Header.Get("Expect") == "" {
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
 		return
 	}
 	w.Header().Set("MS-Author-Via", "DAV")
