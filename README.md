@@ -2,13 +2,14 @@
 
 把**中国移动云盘**挂载为 Windows 本地盘符（默认 `Z:`）的小工具。手机号 + 短信验证码登录，挂载后可以在资源管理器里像本地磁盘一样浏览、打开、复制、改名和删除云盘文件。
 
-单个 exe、无需安装任何运行库，自带托盘图标与网页控制面板。
+MyGo 桌面窗口，React + Ant Design + Lucide 界面，前端内嵌于 exe。Windows 11 可直接运行；Windows 10 需安装 Microsoft WebView2 Runtime。
 
 ## 功能
 
 - **自动备份**：多个本地目录单向备份到个人云盘，无需挂载或安装额外驱动。
 - **挂载为盘符**：在本机启动 WebDAV 服务，再通过 Windows 自带的 WebClient 映射为盘符
-- **控制面板**（`http://127.0.0.1:8390`）：登录、挂载/卸载、文件管理（浏览、上传、下载、新建文件夹、重命名、删除）、设置与运行日志
+- **桌面工作台**：登录、挂载/卸载、文件管理（浏览、上传、下载、新建文件夹、重命名、删除）、设置与运行日志
+- **可选浏览器面板**（`http://127.0.0.1:8390`）：默认关闭，需在桌面「设置 → 允许浏览器访问」中开启；与桌面共用界面
 - **托盘图标**：左键打开面板，右键挂载/卸载、打开盘符、退出；图标颜色显示状态（绿＝已挂载，橙＝处理中，红＝出错）
 - **开机自启**与**启动时自动挂载**（开机时网络未就绪会自动重试）
 - **一键优化 WebClient**：把 Windows 默认 50 MB 的单文件上限提高到 4 GB，并设为自动启动（需要一次管理员授权）
@@ -19,19 +20,21 @@
 
 ## 下载与使用
 
-1. 从 [Releases](../../releases) 下载 `mcloudmount-<版本>-windows-amd64.zip`，解压到当前用户可写的目录。
-2. 双击 `mcloudmount.exe`，浏览器会打开控制面板。
+1. 从 [Releases](../../releases) 下载 `mcloudmount-<版本>-desktop-windows-amd64.zip`，解压到当前用户可写的目录。
+2. 双击 `mcloudmount.exe`，打开桌面工作台。
 3. 输入手机号 → 获取验证码 → 登录。
 4. 点击「挂载到 Z:」。挂载成功后在资源管理器中打开 `Z:` 即可。
 5. 若概览页提示「建议优化 Windows WebClient 设置」，点击「一键优化」，在弹出的 UAC 窗口中确认。
 
-关闭浏览器页面不会退出程序；要退出请在托盘菜单或面板左下角点击「退出」，盘符会先被卸载。
+关闭桌面窗口会隐藏到托盘，备份继续；点击托盘或再次启动会恢复窗口。要退出请在托盘菜单或工作台左下角点击「退出程序」，盘符会先被卸载。
 
-> 压缩包内另有 `mcloudmount-cli.exe`，是同一程序的控制台版本，便于在命令行中使用。
+> 压缩包内另有 `mcloudmount-cli.exe`，用于命令行操作；桌面程序通过 `--background` 可仅启动托盘，不弹窗口。
 
 ## 自动备份
 
 登录后进入「自动备份」→「新建任务」。选择本地文件夹，浏览云盘或直接填写目标路径，例如 `D:\工作资料` → `/电脑备份/工作资料`。目标目录会自动创建。请为每个任务使用独立、互不嵌套的目标目录。
+
+每个任务可设置名称，列表和编辑页均提供启用开关。关闭任务会暂停扫描和上传，保留文件与待传记录；重新启用后补传。旧任务默认显示本地文件夹名，可直接编辑。
 
 - 新建、恢复和启动时递归扫描，包含空目录。运行中监听文件变化，每 30 分钟补扫，监听异常时立即补扫。关闭程序后停止备份，重新启动会补传。
 - 默认跳过 Office 临时文件、`.tmp`、`.part`、`.crdownload`、符号链接、程序数据目录和网络挂载盘。每行可填写一个文件名或相对路径规则，如 `*.log`、`缓存`、`输出/*.zip`，不区分大小写，`*` 和 `?` 不跨目录。
@@ -42,17 +45,17 @@
 ## 命令行
 
 ```
-mcloudmount                      启动后台服务、托盘图标并打开控制面板
-mcloudmount --background         后台启动（开机自启使用，不打开浏览器）
-mcloudmount login [-phone 号码]   短信验证码登录
-mcloudmount logout               退出登录并清除本机登录信息
-mcloudmount status [-json]       显示登录与挂载状态
-mcloudmount mount [-drive Y:] [-webdav-only]
+mcloudmount.exe                  启动桌面工作台
+mcloudmount.exe --background     后台启动（开机自启使用，不显示窗口）
+mcloudmount-cli login [-phone 号码]   短信验证码登录
+mcloudmount-cli logout               退出登录并清除本机登录信息
+mcloudmount-cli status [-json]       显示登录与挂载状态
+mcloudmount-cli mount [-drive Y:] [-webdav-only]
                                  前台挂载，Ctrl+C 卸载并退出
-mcloudmount umount               卸载盘符（后台服务运行时会通知它卸载）
-mcloudmount ls [路径]            列出云盘目录，例如 ls /我的文档
-mcloudmount setup-webclient      优化 WebClient 设置（需管理员权限）
-mcloudmount version
+mcloudmount-cli umount               卸载盘符（后台服务运行时会通知它卸载）
+mcloudmount-cli ls [路径]            列出云盘目录，例如 ls /我的文档
+mcloudmount-cli setup-webclient      优化 WebClient 设置（需管理员权限）
+mcloudmount-cli version
 ```
 
 ## 配置与日志
@@ -65,7 +68,7 @@ GUI 与 CLI 共用 exe 所在目录下的 `data\`，与启动时的工作目录�
 - `%APPDATA%\mCloudMount\logs\mcloudmount.log`：运行日志（2 MB 滚动，保留 2 份）
 - `uploads\`：后台上传队列（尚未传到云盘的文件副本）；多次重试仍失败的文件保存在 `uploads\<账号>\failed\`
 
-常用设置都可以在面板「设置」页修改：盘符、WebDAV 端口、开机自启、自动挂载。面板端口 `panel_port`（默认 8390）只能在 `config.json` 中修改。
+常用设置都可以在「设置」页修改：盘符、WebDAV 端口、开机自启、自动挂载及浏览器访问。`web_access` 默认 false；面板端口 `panel_port`（默认 8390）只能在 `config.json` 中修改。`panel-session` 是当前进程为 CLI 创建的临时会话令牌，正常退出删除，请勿分享。
 
 ### 迁移与回滚
 
@@ -98,12 +101,16 @@ Windows WebClient 默认限制单个文件 50 MB。点击「一键优化」后�
 - 所有服务只监听 `127.0.0.1`，并校验 `Host`/`Origin` 头，防止网页通过 DNS 重绑定或跨站请求操作本机服务。
 - WebDAV 使用随机生成的密码与 Digest 认证；映射盘符时通过 Windows API 传递密码，不出现在命令行中。
 - 登录令牌只保存在本机配置文件中。
+- 浏览器访问默认关闭。桌面使用每次启动更换的随机本机会话；关闭浏览器访问不会影响桌面或 CLI。
 
 ## 开发
 
-需要 Go 1.26 或更新版本。
+需要 Go 1.27.3 或更新版本、Node.js 24 和 pnpm 12.21.0。MyGo 固定为 v1.0.0-beta.12。
 
 ```bash
+pnpm --dir frontend install --frozen-lockfile
+go tool mygo generate               # 生成原生方法与事件的 TypeScript 客户端
+pnpm --dir frontend build           # 构建 React，嵌入 Go 前必须执行
 go test -race ./...                 # 全部测试（使用内存模拟云盘，不访问网络）
 GOOS=windows go vet ./...
 ./build.sh                          # 交叉编译 Windows amd64 到 dist/
@@ -111,12 +118,15 @@ GOOS=windows go vet ./...
 
 Windows 上可运行 `.\build.ps1`。推送 `v*` 标签时，GitHub Actions 会自动构建并发布 Release。
 
-更新 exe 图标或版本信息需要 [go-winres](https://github.com/tc-hib/go-winres)（`go install github.com/tc-hib/go-winres@v0.3.3`），构建脚本检测到后会自动重新生成 `cmd/mcloudmount/rsrc_windows_*.syso`。
+桌面 exe 图标由 MyGo 根据 `winres/icon.png` 生成。架构、开发与回滚细节见 [桌面迁移说明](docs/desktop-migration.md)。
 
 ### 目录结构
 
 ```
-cmd/mcloudmount      程序入口：常驻模式（面板 + 托盘）与命令行子命令
+cmd/mcloudmount-desktop  MyGo 桌面入口与原生目录选择
+cmd/mcloudmount      控制台常驻模式与命令行子命令
+frontend            React + TypeScript + Ant Design + Lucide
+internal/apphost    桌面与 CLI 共用的后台服务生命周期
 internal/cloud       移动云盘接口：登录、签名与传输加密、列表、上传、下载
 internal/config      配置文件读写（兼容旧版格式）
 internal/vfs         路径 ↔ 文件 ID 映射与目录缓存

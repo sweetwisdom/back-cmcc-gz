@@ -22,6 +22,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Build frontend
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          go tool mygo generate
+          pnpm --dir frontend build
       - name: Vet
         run: go vet ./...
       - name: Vet (windows target)
@@ -46,6 +59,14 @@ jobs:
           go-version-file: go.mod
       - name: Install go-winres
         run: go install github.com/tc-hib/go-winres@v0.3.3
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Build
         run: ./build.sh
       - uses: actions/upload-artifact@v4
@@ -53,7 +74,7 @@ jobs:
           name: mcloudmount-windows
           path: |
             dist/*.zip
-            dist/SHA256SUMS.txt
+            dist/SHA256SUMS-desktop.txt
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -70,5 +91,5 @@ jobs:
         with:
           files: |
             dist/*.zip
-            dist/SHA256SUMS.txt
+            dist/SHA256SUMS-desktop.txt
           generate_release_notes: true

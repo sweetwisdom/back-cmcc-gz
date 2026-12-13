@@ -1,40 +1,33 @@
-# 在 Windows 上构建。用法：  .\build.ps1   或   .\build.ps1 -Version 1.0.0
-param([string]$Version = "")
+# Windows x64 桌面与 CLI 构建。用法：.\build.ps1 -Version 1.1.0
+param([string]$Version = "1.1.0")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
-
-if (-not $Version) {
-  $Version = (git describe --tags --always --dirty 2>$null)
-  if (-not $Version) { $Version = "dev" }
-}
 $Version = $Version.TrimStart("v")
-$ldflags = "-s -w -X main.version=$Version"
 $env:CGO_ENABLED = "0"
+$env:MYGO_LDFLAGS = "-s -w -X main.version=$Version"
 
-if (Get-Command go-winres -ErrorAction SilentlyContinue) {
-  go run ./tools/genicon winres
-  $num = [regex]::Match($Version, '^\d+(\.\d+){0,3}').Value
-  if ($num) {
-    go-winres make --in winres/winres.json --out cmd/mcloudmount/rsrc --arch amd64 --product-version $num --file-version $num
-  } else {
-    go-winres make --in winres/winres.json --out cmd/mcloudmount/rsrc --arch amd64
-  }
-}
-
+pnpm --dir frontend install --frozen-lockfile
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+go tool mygo generate
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+pnpm --dir frontend build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 go vet ./...
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-go test ./...
+go test -p 1 ./...
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-$arch = "amd64"
-$out = "dist/mcloudmount-windows-$arch"
+go tool mygo build -platform windows/amd64 -skip-installer -o build/desktop
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$desktopExe = @(Get-ChildItem -LiteralPath build/desktop -Recurse -Filter mCloudMount.exe)
+if ($desktopExe.Count -ne 1) { throw "未找到唯一的桌面可执行程序" }
+$out = "dist/mcloudmount-desktop-windows-amd64"
 New-Item -ItemType Directory -Force $out | Out-Null
-$env:GOOS = "windows"; $env:GOARCH = $arch
-go build -trimpath -ldflags "$ldflags -H windowsgui" -o "$out/mcloudmount.exe" ./cmd/mcloudmount
+Copy-Item -LiteralPath $desktopExe[0].FullName -Destination "$out/mcloudmount.exe"
+go build -trimpath -ldflags "-s -w -X main.version=$Version" -o "$out/mcloudmount-cli.exe" ./cmd/mcloudmount
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-go build -trimpath -ldflags "$ldflags" -o "$out/mcloudmount-cli.exe" ./cmd/mcloudmount
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-Copy-Item README.md, LICENSE $out
-Compress-Archive -Force -Path "$out/mcloudmount.exe","$out/mcloudmount-cli.exe","$out/README.md","$out/LICENSE" -DestinationPath "dist/mcloudmount-$Version-windows-$arch.zip"
-Remove-Item Env:GOOS, Env:GOARCH
-Get-ChildItem dist
+Copy-Item -LiteralPath README.md,LICENSE -Destination $out
+$zip = "dist/mcloudmount-$Version-desktop-windows-amd64.zip"
+Compress-Archive -Force -LiteralPath "$out/mcloudmount.exe","$out/mcloudmount-cli.exe","$out/README.md","$out/LICENSE" -DestinationPath $zip
+(Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower() + "  " + (Split-Path $zip -Leaf) | Set-Content -LiteralPath "dist/SHA256SUMS-desktop.txt" -Encoding ascii
+Remove-Item Env:MYGO_LDFLAGS
+Get-Item -LiteralPath $zip

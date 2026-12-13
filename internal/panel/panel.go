@@ -7,12 +7,14 @@ package panel
 import (
 	"context"
 	"crypto/sha256"
-	_ "embed"
+	"crypto/subtle"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"net"
@@ -37,16 +39,20 @@ import (
 	"mcloudmount/internal/service"
 )
 
-//go:embed index.html
-var indexHTML []byte
+//go:embed web
+var webFiles embed.FS
+
+// SetBackups 在开始服务前接入备份管理器。
+func (p *Panel) SetBackups(m *backup.Manager) { p.o.Backups = m }
 
 // Options 是面板参数。
 type Options struct {
-	Backups *backup.Manager
-	Store   *config.Store
-	Service *service.Service
-	Logs    *logx.Ring
-	Version string
+	Backups     *backup.Manager
+	Store       *config.Store
+	Service     *service.Service
+	Logs        *logx.Ring
+	Version     string
+	AccessToken string
 	// TrayAvailable 表示托盘图标是否在运行。
 	TrayAvailable func() bool
 	// Quit 退出整个程序（由 /api/quit 调用）。
@@ -79,6 +85,7 @@ func (p *Panel) Listen(port int) error {
 		return err
 	}
 	p.ln, p.port = ln, ln.Addr().(*net.TCPAddr).Port
+	p.srv = &http.Server{Handler: p.Handler(), ReadHeaderTimeout: 15 * time.Second}
 	return nil
 }
 
@@ -87,7 +94,9 @@ func (p *Panel) URL() string { return fmt.Sprintf("http://127.0.0.1:%d/", p.port
 
 // Serve 开始提供服务（阻塞直到 Shutdown）。
 func (p *Panel) Serve() error {
-	p.srv = &http.Server{Handler: p.Handler(), ReadHeaderTimeout: 15 * time.Second}
+	if p.srv == nil {
+		return errors.New("控制面板尚未监听")
+	}
 	err := p.srv.Serve(p.ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -100,6 +109,9 @@ func (p *Panel) Shutdown(ctx context.Context) {
 	if p.srv != nil {
 		_ = p.srv.Shutdown(ctx)
 	}
+	if p.ln != nil {
+		_ = p.ln.Close()
+	}
 }
 
 // Probe 检查 port 上是否已经运行着本程序的面板。
@@ -110,7 +122,7 @@ func Probe(port int) bool {
 		return false
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK && resp.Header.Get("X-MCM-App") == "mcloudmount"
+	return (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusForbidden) && resp.Header.Get("X-MCM-App") == "mcloudmount"
 }
 
 // ---------------------------------------------------------------- 路由与安全
@@ -119,6 +131,9 @@ func Probe(port int) bool {
 func (p *Panel) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", p.index)
+	mux.HandleFunc("GET /desktop/{token}", p.desktopSession)
+	assets, _ := fs.Sub(webFiles, "web")
+	mux.Handle("GET /assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { serveIcon(w, "image/x-icon", faviconICO) })
 	mux.HandleFunc("GET /favicon.png", func(w http.ResponseWriter, r *http.Request) { serveIcon(w, "image/png", faviconPNG) })
 	mux.HandleFunc("GET /api/status", p.status)
@@ -178,6 +193,10 @@ func (p *Panel) guard(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, "禁止访问")
 			return
 		}
+		if p.o.AccessToken != "" && !p.o.Store.Get().WebAccess && !strings.HasPrefix(r.URL.Path, "/desktop/") && !p.authorized(r) {
+			writeErr(w, http.StatusForbidden, "浏览器访问已关闭，请在桌面应用的设置中开启")
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if r.Header.Get("X-MCM") != "1" {
 				writeErr(w, http.StatusForbidden, "缺少请求头")
@@ -193,6 +212,26 @@ func (p *Panel) guard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (p *Panel) authorized(r *http.Request) bool {
+	token := r.Header.Get("X-MCM-Token")
+	if cookie, err := r.Cookie("mcm_session"); err == nil && token == "" {
+		token = cookie.Value
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(p.o.AccessToken)) == 1
+}
+
+// DesktopURL 只交给嵌入式窗口，禁止记录或向普通浏览器公开。
+func (p *Panel) DesktopURL() string { return p.URL() + "desktop/" + p.o.AccessToken }
+
+func (p *Panel) desktopSession(w http.ResponseWriter, r *http.Request) {
+	if p.o.AccessToken == "" || subtle.ConstantTimeCompare([]byte(r.PathValue("token")), []byte(p.o.AccessToken)) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "mcm_session", Value: p.o.AccessToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -234,7 +273,12 @@ var ok = map[string]bool{"ok": true}
 func (p *Panel) index(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	indexHTML, err := webFiles.ReadFile("web/index.html")
+	if err != nil {
+		http.Error(w, "前端尚未构建，请运行 pnpm --dir frontend build", 503)
+		return
+	}
 	_, _ = w.Write(indexHTML)
 }
 
@@ -676,6 +720,7 @@ func (p *Panel) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"autostart":           platform.AutostartEnabled(),
+		"web_access":          cfg.WebAccess,
 		"autostart_supported": platform.AutostartSupported(),
 		"auto_mount":          cfg.AutoMount,
 		"tray_available":      tray,
@@ -699,6 +744,7 @@ func (p *Panel) postSettings(w http.ResponseWriter, r *http.Request) {
 		Drive     *string `json:"drive"`
 		Port      *int    `json:"port"`
 		LogLevel  *string `json:"log_level"`
+		WebAccess *bool   `json:"web_access"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -730,6 +776,9 @@ func (p *Panel) postSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := p.o.Store.Update(func(c *config.Config) error {
+		if req.WebAccess != nil {
+			c.WebAccess = *req.WebAccess
+		}
 		if req.AutoMount != nil {
 			c.AutoMount = *req.AutoMount
 		}

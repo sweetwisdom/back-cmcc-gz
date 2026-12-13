@@ -12,6 +12,14 @@ config.json.bad
 /tmp/
 /data/
 
+# 前端与桌面构建
+**/node_modules/
+/internal/panel/web/assets/
+/internal/panel/web/index.html
+/frontend/*.tsbuildinfo
+/.mygo/
+/build/
+
 # 编辑器
 .vscode/
 .idea/

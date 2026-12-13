@@ -1,33 +1,21 @@
 #!/usr/bin/env bash
-# 交叉编译 Windows 版本（在 Linux / macOS 上运行）。
-#   ./build.sh            # 版本号取自 git describe
-#   VERSION=1.0.0 ./build.sh
+# 构建 Windows x64 桌面程序和控制台程序，保留已有 dist/data。
 set -euo pipefail
 cd "$(dirname "$0")"
-
-VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+VERSION="${VERSION:-1.1.0}"
 VERSION="${VERSION#v}"
-LDFLAGS="-s -w -X main.version=${VERSION}"
 export CGO_ENABLED=0
-
-# 更新 exe 图标与版本信息（需要 go-winres；未安装时使用仓库中已有的 .syso）
-if command -v go-winres >/dev/null 2>&1; then
-  NUM="$(echo "$VERSION" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true)"
-  go run ./tools/genicon winres
-  go-winres make --in winres/winres.json --out cmd/mcloudmount/rsrc --arch amd64 \
-    ${NUM:+--product-version "$NUM" --file-version "$NUM"}
-fi
-
+export MYGO_LDFLAGS="-s -w -X main.version=${VERSION}"
+pnpm --dir frontend install --frozen-lockfile
+go tool mygo generate
+pnpm --dir frontend build
 go vet ./...
 go test -p 1 ./...
-
-mkdir -p dist
-ARCH=amd64
-OUT="dist/mcloudmount-windows-${ARCH}"
+go tool mygo build -platform windows/amd64 -skip-installer -o build/desktop
+OUT="dist/mcloudmount-desktop-windows-amd64"
 mkdir -p "$OUT"
-GOOS=windows GOARCH=$ARCH go build -trimpath -ldflags "${LDFLAGS} -H windowsgui" -o "$OUT/mcloudmount.exe" ./cmd/mcloudmount
-GOOS=windows GOARCH=$ARCH go build -trimpath -ldflags "${LDFLAGS}" -o "$OUT/mcloudmount-cli.exe" ./cmd/mcloudmount
+cp build/desktop/windows-amd64/mCloudMount.exe "$OUT/mcloudmount.exe"
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "$OUT/mcloudmount-cli.exe" ./cmd/mcloudmount
 cp README.md LICENSE "$OUT/"
-(cd "$OUT" && zip -q -FS "../mcloudmount-${VERSION}-windows-${ARCH}.zip" mcloudmount.exe mcloudmount-cli.exe README.md LICENSE)
-(cd dist && sha256sum ./*.zip > SHA256SUMS.txt)
-ls -lh dist
+(cd "$OUT" && zip -q -FS "../mcloudmount-${VERSION}-desktop-windows-amd64.zip" mcloudmount.exe mcloudmount-cli.exe README.md LICENSE)
+(cd dist && sha256sum "mcloudmount-${VERSION}-desktop-windows-amd64.zip" > SHA256SUMS-desktop.txt)

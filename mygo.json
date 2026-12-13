@@ -1,0 +1,9 @@
+{
+  "name": "mCloudMount",
+  "identifier": "io.github.mcloudmount.desktop",
+  "version": "1.1.0",
+  "main": "./cmd/mcloudmount-desktop",
+  "bindings": "frontend/src/mygo.ts",
+  "out": "build",
+  "icon": "winres/icon.png"
+}

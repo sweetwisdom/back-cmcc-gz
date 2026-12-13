@@ -96,6 +96,7 @@ type Config struct {
 	LogLevel  string        `json:"log_level"`
 	AutoMount bool          `json:"auto_mount"`
 	PanelPort int           `json:"panel_port"`
+	WebAccess bool          `json:"web_access"`
 
 	// extra 保存本版本不认识的顶层字段，写回时原样输出。
 	extra map[string]json.RawMessage
@@ -134,6 +135,7 @@ func (c Config) Clone() Config {
 var knownKeys = map[string]bool{
 	"account": true, "mount": true, "api_host": true, "env": true, "verify_ssl": true,
 	"log_level": true, "auto_mount": true, "panel_port": true,
+	"web_access": true,
 }
 
 // UnmarshalJSON 在默认值基础上解析，并保留未知字段。

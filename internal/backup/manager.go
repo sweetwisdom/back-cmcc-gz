@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"mcloudmount/internal/cloud"
 	"mcloudmount/internal/config"
@@ -23,6 +25,8 @@ import (
 
 type Task struct {
 	ID                     int64
+	Name                   string
+	Enabled                *bool `json:",omitempty"`
 	Local, Remote, Exclude string
 	Paused                 bool
 	Pending, Failed        int
@@ -54,12 +58,16 @@ func Open(c *cloud.Client) (*Manager, error) {
 PRAGMA foreign_keys=ON;
 PRAGMA busy_timeout=5000;
 PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT,local TEXT,remote TEXT COLLATE NOCASE,exclude TEXT,paused INTEGER DEFAULT 0,last INTEGER DEFAULT 0,UNIQUE(owner,remote));
+CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT,local TEXT,remote TEXT COLLATE NOCASE,exclude TEXT,paused INTEGER DEFAULT 0,last INTEGER DEFAULT 0,name TEXT NOT NULL DEFAULT '',UNIQUE(owner,remote));
 CREATE TABLE IF NOT EXISTS files(task INTEGER REFERENCES tasks ON DELETE CASCADE,rel TEXT,size INTEGER,mtime INTEGER,hash TEXT DEFAULT '',due INTEGER,attempt INTEGER DEFAULT 0,error TEXT DEFAULT '',PRIMARY KEY(task,rel));
 CREATE INDEX IF NOT EXISTS pending ON files(task,due) WHERE due>0;`)
 	if err != nil {
 		db.Close()
 		return nil, err
+	}
+	if err = migrateTaskNames(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("升级备份任务名称失败: %w", err)
 	}
 	m := &Manager{db: db, client: c, runs: map[int64]*runner{}, slots: make(chan struct{}, 3), stop: make(chan struct{})}
 	return m, nil
@@ -168,7 +176,7 @@ func (m *Manager) List() ([]Task, error) {
 	return m.list()
 }
 func (m *Manager) list() ([]Task, error) {
-	rows, err := m.db.Query(`SELECT id,local,remote,exclude,paused,last,
+	rows, err := m.db.Query(`SELECT id,local,remote,exclude,paused,last,name,
 (SELECT count(*) FROM files WHERE task=id AND due>0),
 (SELECT count(*) FROM files WHERE task=id AND due>0 AND error!=''),
 coalesce((SELECT rel||' · '||error FROM files WHERE task=id AND due>0 AND error!='' LIMIT 1),'')
@@ -180,9 +188,14 @@ FROM tasks WHERE owner=? ORDER BY id`, m.owner)
 	out := []Task{}
 	for rows.Next() {
 		var t Task
-		if err = rows.Scan(&t.ID, &t.Local, &t.Remote, &t.Exclude, &t.Paused, &t.Last, &t.Pending, &t.Failed, &t.Error); err != nil {
+		if err = rows.Scan(&t.ID, &t.Local, &t.Remote, &t.Exclude, &t.Paused, &t.Last, &t.Name, &t.Pending, &t.Failed, &t.Error); err != nil {
 			return nil, err
 		}
+		if t.Name == "" {
+			t.Name = filepath.Base(t.Local)
+		}
+		enabled := !t.Paused
+		t.Enabled = &enabled
 		t.State = "监听中"
 		if r := m.runs[t.ID]; r != nil {
 			r.status(&t)
@@ -206,6 +219,10 @@ func (m *Manager) Apply(action string, t Task) error {
 		return errors.New("请先登录")
 	}
 	if action == "save" {
+		t.Name = strings.TrimSpace(t.Name)
+		if utf8.RuneCountInString(t.Name) > 80 || strings.ContainsFunc(t.Name, unicode.IsControl) {
+			return errors.New("任务名称需为不超过 80 字的单行文本")
+		}
 		if !filepath.IsAbs(t.Local) || !strings.HasPrefix(t.Remote, "/") || strings.ContainsAny(t.Remote, "\\\x00") {
 			return errors.New("请输入绝对路径，云盘目录以 / 开头")
 		}
@@ -225,7 +242,11 @@ func (m *Manager) Apply(action string, t Task) error {
 			}
 		}
 		if t.ID == 0 {
-			res, err := m.db.Exec("INSERT INTO tasks(owner,local,remote,exclude) VALUES(?,?,?,?)", m.owner, t.Local, t.Remote, t.Exclude)
+			if t.Name == "" {
+				t.Name = filepath.Base(t.Local)
+			}
+			t.Paused = t.Enabled != nil && !*t.Enabled
+			res, err := m.db.Exec("INSERT INTO tasks(owner,local,remote,exclude,name,paused) VALUES(?,?,?,?,?,?)", m.owner, t.Local, t.Remote, t.Exclude, t.Name, t.Paused)
 			if err != nil {
 				return fmt.Errorf("无法创建任务，请检查目标目录是否已使用: %w", err)
 			}
@@ -233,17 +254,17 @@ func (m *Manager) Apply(action string, t Task) error {
 			if err != nil {
 				return err
 			}
-			t.Paused = false
 			m.start(t)
 			return nil
 		}
 	}
 	var old Task
 	old.ID = t.ID
-	if err := m.db.QueryRow("SELECT local,remote,exclude,paused FROM tasks WHERE id=? AND owner=?", t.ID, m.owner).Scan(&old.Local, &old.Remote, &old.Exclude, &old.Paused); err != nil {
+	if err := m.db.QueryRow("SELECT local,remote,exclude,paused,name FROM tasks WHERE id=? AND owner=?", t.ID, m.owner).Scan(&old.Local, &old.Remote, &old.Exclude, &old.Paused, &old.Name); err != nil {
 		return errors.New("未找到当前账号的任务")
 	}
 	r := m.runs[t.ID]
+	resetIndex := action == "save"
 	switch action {
 	case "scan", "retry":
 		if r == nil {
@@ -260,6 +281,25 @@ func (m *Manager) Apply(action string, t Task) error {
 		return nil
 	case "save":
 		t.Paused = old.Paused
+		if t.Enabled != nil {
+			t.Paused = !*t.Enabled
+		}
+		if t.Name == "" {
+			t.Name = old.Name
+			if t.Name == "" {
+				t.Name = filepath.Base(t.Local)
+			}
+		}
+		if t.Local == old.Local && t.Remote == old.Remote && t.Exclude == old.Exclude {
+			// 只改名称不打断上传，不清空索引；单独切换启用状态也保留断点。
+			if t.Paused == old.Paused && t.Name != old.Name {
+				_, err := m.db.Exec("UPDATE tasks SET name=? WHERE id=?", t.Name, t.ID)
+				return err
+			}
+			if t.Paused != old.Paused {
+				resetIndex = false
+			}
+		}
 	case "pause", "resume":
 		t = old
 		t.Paused = action == "pause"
@@ -278,8 +318,8 @@ func (m *Manager) Apply(action string, t Task) error {
 		if action == "delete" {
 			_, err = tx.Exec("DELETE FROM tasks WHERE id=?", t.ID)
 		} else {
-			_, err = tx.Exec("UPDATE tasks SET local=?,remote=?,exclude=?,paused=? WHERE id=?", t.Local, t.Remote, t.Exclude, t.Paused, t.ID)
-			if err == nil && action == "save" {
+			_, err = tx.Exec("UPDATE tasks SET local=?,remote=?,exclude=?,paused=?,name=? WHERE id=?", t.Local, t.Remote, t.Exclude, t.Paused, t.Name, t.ID)
+			if err == nil && resetIndex {
 				_, err = tx.Exec("DELETE FROM files WHERE task=?", t.ID)
 			}
 		}

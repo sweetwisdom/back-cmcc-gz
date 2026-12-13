@@ -231,7 +231,7 @@ func TestSettingsAndQuit(t *testing.T) {
 
 func TestBackupAPI(t *testing.T) {
 	e := setup(t, true)
-	body := map[string]any{"Local": t.TempDir(), "Remote": "/test"}
+	body := map[string]any{"Name": "资料备份", "Enabled": false, "Local": t.TempDir(), "Remote": "/test"}
 	if w, _ := e.do("POST", "/api/backups/save", body, map[string]string{"X-MCM": ""}); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
@@ -243,9 +243,85 @@ func TestBackupAPI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &tasks); err != nil || len(tasks) != 1 {
 		t.Fatal(w.Body.String())
 	}
+	if tasks[0].Name != "资料备份" || !tasks[0].Paused || tasks[0].Enabled == nil || *tasks[0].Enabled {
+		t.Fatal(tasks[0])
+	}
 	for _, op := range []string{"pause", "resume", "scan", "retry", "delete"} {
 		if w, _ := e.do("POST", "/api/backups/"+op, tasks[0], nil); w.Code != 200 {
 			t.Fatal(op, w.Body.String())
 		}
+	}
+}
+
+func TestDesktopSessionAndBrowserAccess(t *testing.T) {
+	e := setup(t, true)
+	p := panel.New(panel.Options{Store: e.store, Service: service.New(e.store, cloud.New(e.store)), AccessToken: "desktop-test-secret"})
+	e.h = p.Handler()
+	for _, path := range []string{"/", "/api/status", "/api/settings", "/assets/unknown.js"} {
+		if w, _ := e.do("GET", path, nil, nil); w.Code != 403 {
+			t.Fatalf("browser %s = %d", path, w.Code)
+		}
+	}
+	if w, _ := e.do("GET", "/desktop/wrong", nil, nil); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	w, _ := e.do("GET", "/desktop/desktop-test-secret", nil, nil)
+	if w.Code != 303 || w.Header().Get("Location") != "/" {
+		t.Fatal(w.Code, w.Header())
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+		t.Fatal(cookies)
+	}
+	if w, _ := e.do("GET", "/api/status", nil, map[string]string{"Cookie": cookies[0].String()}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w, _ := e.do("GET", "/api/settings", nil, map[string]string{"X-MCM-Token": "desktop-test-secret"}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w, _ := e.do("GET", "/api/status", nil, map[string]string{"X-MCM-Token": "bad"}); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w, _ := e.do("POST", "/api/settings", map[string]any{"web_access": true}, map[string]string{"X-MCM-Token": "desktop-test-secret"}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w, _ := e.do("GET", "/", nil, nil); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if !e.store.Get().WebAccess {
+		t.Fatal("web access not persisted")
+	}
+	if w, _ := e.do("POST", "/api/settings", map[string]any{"web_access": false}, nil); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w, _ := e.do("GET", "/api/settings", nil, nil); w.Code != 403 {
+		t.Fatal("browser access remained enabled")
+	}
+	if w, _ := e.do("GET", "/api/status", nil, map[string]string{"Cookie": cookies[0].String()}); w.Code != 200 {
+		t.Fatal("desktop lost access")
+	}
+}
+
+func TestReactStaticAssets(t *testing.T) {
+	e := setup(t, false)
+	w, _ := e.do("GET", "/", nil, nil)
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	body := w.Body.String()
+	start := strings.Index(body, "/assets/")
+	if start < 0 {
+		t.Fatal("missing React entry")
+	}
+	asset := strings.SplitN(body[start:], "\"", 2)[0]
+	w, _ = e.do("GET", asset, nil, nil)
+	if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+		t.Fatalf("asset %s: %d %v", asset, w.Code, w.Header())
+	}
+	if w, _ = e.do("GET", "/assets/does-not-exist.js", nil, nil); w.Code != 404 {
+		t.Fatal("missing asset must not serve HTML")
+	}
+	if w, _ = e.do("GET", "/api/unknown", nil, nil); w.Code != 404 {
+		t.Fatal("unknown API must not serve HTML")
 	}
 }

@@ -1,6 +1,6 @@
 // mCloudMount：把移动云盘挂载为 Windows 本地盘符。
 //
-// 不带参数运行时启动后台服务、托盘图标并打开控制面板；带子命令时作为命令行工具使用。
+// 不带参数运行时启动后台服务与托盘；桌面入口位于 cmd/mcloudmount-desktop。
 package main
 
 import (
@@ -15,9 +15,9 @@ var version = "dev"
 const usage = `mCloudMount %s —— 把移动云盘挂载为本地盘符
 
 用法:
-  mcloudmount                     启动后台服务、托盘图标并打开控制面板
-  mcloudmount --background        后台启动（不打开浏览器，开机自启使用）
-  mcloudmount <命令> [参数]
+  mcloudmount-cli                 启动后台服务与托盘（浏览器访问需先开启）
+  mcloudmount-cli --background    后台启动，不打开浏览器
+  mcloudmount-cli <命令> [参数]
 
 命令:
   login [-phone 手机号]           短信验证码登录

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -128,6 +129,9 @@ func instanceRequest(store *config.Store, method, path string) (map[string]any, 
 		return nil, err
 	}
 	req.Header.Set("X-MCM", "1")
+	if token, err := os.ReadFile(filepath.Join(filepath.Dir(store.Path()), "panel-session")); err == nil {
+		req.Header.Set("X-MCM-Token", strings.TrimSpace(string(token)))
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
