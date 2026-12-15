@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,8 +54,10 @@ func setup(t *testing.T, loggedIn bool) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
+	svc := service.New(store, cl)
+	t.Cleanup(svc.Shutdown)
 	p := panel.New(panel.Options{Backups: m,
-		Store: store, Service: service.New(store, cl), Logs: logx.NewRing(50), Version: "test",
+		Store: store, Service: svc, Logs: logx.NewRing(50), Version: "test",
 		Quit: func() { e.quit <- struct{}{} },
 	})
 	e.h = p.Handler()
@@ -227,6 +231,92 @@ func TestSettingsAndQuit(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("quit not called")
 	}
+}
+
+func TestStandaloneDAV(t *testing.T) {
+	e := setup(t, true)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	url := "http://127.0.0.1:" + strconv.Itoa(port) + "/"
+	save := func(body map[string]any, want int) {
+		t.Helper()
+		w, _ := e.do("POST", "/api/settings", body, nil)
+		if w.Code != want {
+			t.Fatalf("save status %d, want %d", w.Code, want)
+		}
+	}
+	save(map[string]any{"port": port, "webdav_user": " test-user ", "webdav_password": "abc:123 "}, 200)
+	for _, bad := range []map[string]any{
+		{"webdav_user": "bad:name"}, {"webdav_user": " "}, {"webdav_password": " "},
+		{"webdav_password": "mcloud"}, {"webdav_password": "a\nb"},
+	} {
+		save(bad, 400)
+	}
+	reopened, err := config.Open(e.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := reopened.Get().Mount
+	if cfg.DavUser != "test-user" || cfg.DavPassword != "abc:123 " {
+		t.Fatal("credentials not preserved")
+	}
+	_, settings := e.do("GET", "/api/settings", nil, nil)
+	if settings["webdav_url"] != url {
+		t.Fatal("unexpected DAV address")
+	}
+	wait := func(phase string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+			_, st := e.do("GET", "/api/status", nil, nil)
+			if st["phase"] == "error" {
+				t.Fatal(st["error"])
+			}
+			if st["phase"] == phase && st["server_running"] == (phase == "running") && st["mounted"] == false {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("did not reach %s without a drive", phase)
+	}
+	start := func() {
+		t.Helper()
+		if w, _ := e.do("POST", "/api/mount?webdav_only=1", map[string]any{}, nil); w.Code != 202 {
+			t.Fatal(w.Code)
+		}
+		wait("running")
+	}
+	probe := func(user, password string, want int) {
+		t.Helper()
+		req, err := http.NewRequest("PROPFIND", url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Depth", "0")
+		req.SetBasicAuth(user, password)
+		resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("PROPFIND status %d, want %d", resp.StatusCode, want)
+		}
+	}
+	start()
+	probe("test-user", "abc:123 ", 207)
+	probe("test-user", "wrong", 401)
+	save(map[string]any{"webdav_password": "new-password"}, 409)
+	save(map[string]any{"web_access": true}, 200)
+	e.do("POST", "/api/unmount", map[string]any{}, nil)
+	wait("idle")
+	save(map[string]any{"webdav_password": "new-password"}, 200)
+	start()
+	probe("test-user", "abc:123 ", 401)
+	probe("test-user", "new-password", 207)
 }
 
 func TestBackupAPI(t *testing.T) {

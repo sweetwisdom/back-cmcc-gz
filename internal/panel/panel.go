@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -68,6 +69,7 @@ type Panel struct {
 	mu           sync.Mutex
 	pendingPhone string
 	lastSMS      map[string]time.Time
+	transfers    atomic.Int32
 
 	srv *http.Server
 	ln  net.Listener
@@ -351,7 +353,12 @@ func (p *Panel) mount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "正在处理中，请稍候")
 		return
 	}
-	go func() { _ = p.o.Service.Start(context.Background(), service.Options{}) }()
+	davOnly := r.URL.Query().Get("webdav_only") == "1"
+	if st.ServerRunning && !st.Mounted && !davOnly && platform.Supported() {
+		writeErr(w, http.StatusConflict, "请先停止独立 WebDAV 服务，再挂载盘符")
+		return
+	}
+	go func() { _ = p.o.Service.Start(context.Background(), service.Options{NoMount: davOnly}) }()
 	writeJSON(w, http.StatusAccepted, ok)
 }
 
@@ -617,8 +624,13 @@ func (p *Panel) delete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ok)
 }
 
+// Transferring 仅统计面板文件传输，后台挂载和备份无需保持页面活跃。
+func (p *Panel) Transferring() bool { return p.transfers.Load() > 0 }
+
 // download 通过本机中转下载，确保文件名正确（含中文）。
 func (p *Panel) download(w http.ResponseWriter, r *http.Request) {
+	p.transfers.Add(1)
+	defer p.transfers.Add(-1)
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		writeErr(w, http.StatusForbidden, "禁止跨站下载")
 		return
@@ -654,6 +666,8 @@ func (p *Panel) download(w http.ResponseWriter, r *http.Request) {
 
 // upload 接收原始请求体（?parent=ID&name=文件名），暂存到本地后上传。
 func (p *Panel) upload(w http.ResponseWriter, r *http.Request) {
+	p.transfers.Add(1)
+	defer p.transfers.Add(-1)
 	if !p.requireLogin(w) {
 		return
 	}
@@ -721,6 +735,8 @@ func (p *Panel) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"autostart":           platform.AutostartEnabled(),
 		"web_access":          cfg.WebAccess,
+		"panel_url":           p.URL(),
+		"webdav_url":          cfg.Mount.WebDAVURL(),
 		"autostart_supported": platform.AutostartSupported(),
 		"auto_mount":          cfg.AutoMount,
 		"tray_available":      tray,
@@ -739,25 +755,17 @@ func (p *Panel) getSettings(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) postSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Autostart *bool   `json:"autostart"`
-		AutoMount *bool   `json:"auto_mount"`
-		Drive     *string `json:"drive"`
-		Port      *int    `json:"port"`
-		LogLevel  *string `json:"log_level"`
-		WebAccess *bool   `json:"web_access"`
+		Autostart   *bool   `json:"autostart"`
+		AutoMount   *bool   `json:"auto_mount"`
+		Drive       *string `json:"drive"`
+		Port        *int    `json:"port"`
+		LogLevel    *string `json:"log_level"`
+		WebAccess   *bool   `json:"web_access"`
+		DavUser     *string `json:"webdav_user"`
+		DavPassword *string `json:"webdav_password"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if req.Autostart != nil {
-		if err := platform.SetAutostart(*req.Autostart); err != nil {
-			writeErr(w, http.StatusInternalServerError, "设置开机自启失败: "+err.Error())
-			return
-		}
-	}
-	if (req.Drive != nil || req.Port != nil) && p.o.Service.Running() {
-		writeErr(w, http.StatusConflict, "请先卸载，再修改盘符或端口")
 		return
 	}
 	if req.Drive != nil {
@@ -775,7 +783,32 @@ func (p *Panel) postSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "端口需在 1024–65535 之间，且不能与面板端口相同")
 		return
 	}
+	code := http.StatusInternalServerError
 	err := p.o.Store.Update(func(c *config.Config) error {
+		if req.Drive != nil || req.Port != nil || req.DavUser != nil || req.DavPassword != nil {
+			// 启动服务先置为 starting 再读取配置，在配置锁内复核以免保存与启动交错。
+			if p.o.Service.Running() {
+				code = http.StatusConflict
+				return errors.New("请先停止 WebDAV 或卸载盘符，再修改连接设置")
+			}
+		}
+		if req.DavUser != nil {
+			c.Mount.DavUser = strings.TrimSpace(*req.DavUser)
+		}
+		if req.DavPassword != nil {
+			c.Mount.DavPassword = *req.DavPassword
+		}
+		if req.DavUser != nil || req.DavPassword != nil {
+			if err := config.ValidateDAVCredentials(c.Mount.DavUser, c.Mount.DavPassword); err != nil {
+				code = http.StatusBadRequest
+				return err
+			}
+		}
+		if req.Autostart != nil {
+			if err := platform.SetAutostart(*req.Autostart); err != nil {
+				return fmt.Errorf("设置开机自启失败: %w", err)
+			}
+		}
 		if req.WebAccess != nil {
 			c.WebAccess = *req.WebAccess
 		}
@@ -794,7 +827,7 @@ func (p *Panel) postSettings(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		writeErr(w, code, "保存失败: "+err.Error())
 		return
 	}
 	if req.LogLevel != nil {

@@ -10,6 +10,7 @@ import {
   Space,
   Statistic,
   Tag,
+  Typography,
 } from "antd";
 import {
   ArrowRight,
@@ -19,7 +20,7 @@ import {
   LogOut,
   ShieldCheck,
 } from "lucide-react";
-import { api, errorText, size } from "./api";
+import { api, displayVersion, errorText, size } from "./api";
 import type { BackupTask, Status, WebClient } from "./types";
 import { usePoll } from "./usePoll";
 
@@ -65,7 +66,8 @@ export default function Overview({
       setBusy("");
     }
   }
-  const mounted = status.mounted || status.phase === "running";
+  const mounted = status.mounted;
+  const running = status.server_running;
   const processing = status.phase === "starting" || status.phase === "stopping";
   const uploads = [...(status.uploads?.items || [])];
   return (
@@ -100,26 +102,30 @@ export default function Overview({
                 ? "重新登录，继续保护文件。"
                 : mounted
                   ? "云盘已连接到你的电脑。"
-                  : "一切就绪，开始连接云盘。"}
+                  : running
+                    ? "WebDAV 服务运行中"
+                    : "一切就绪，开始连接云盘。"}
           </h2>
           <p>
             {mounted
               ? `${status.drive || "WebDAV"} 正在运行，文件可直接在资源管理器中访问。`
-              : "自动备份无需挂载；需要像本地磁盘一样使用时，再连接盘符。"}
+              : running
+                ? `本机地址 ${status.webdav}，当前未挂载盘符。需要挂载时请先停止 WebDAV。`
+                : "自动备份无需挂载；需要像本地磁盘一样使用时，再连接盘符。"}
           </p>
-          <Space>
+          <Space wrap>
             <Button
               type="primary"
               size="large"
               icon={<HardDrive size={17} />}
               loading={processing || busy === "mount"}
               disabled={
-                (!mounted && (!status.logged_in || status.token_expired)) ||
+                (!running && (!status.logged_in || status.token_expired)) ||
                 !!busy
               }
               onClick={() =>
                 void run("mount", () =>
-                  api(mounted ? "/api/unmount" : "/api/mount", {}),
+                  api(running ? "/api/unmount" : "/api/mount", {}),
                 )
               }
             >
@@ -127,10 +133,24 @@ export default function Overview({
                 ? status.message
                 : mounted
                   ? "卸载盘符"
-                  : status.mount_supported
-                    ? "挂载到 " + (status.drive || "Z:")
-                    : "启动 WebDAV"}
+                  : running
+                    ? "停止 WebDAV"
+                    : status.mount_supported
+                      ? "挂载到 " + (status.drive || "Z:")
+                      : "启动 WebDAV"}
             </Button>
+            {!running && !processing && status.mount_supported && (
+              <Button
+                size="large"
+                disabled={!status.logged_in || status.token_expired || !!busy}
+                onClick={() =>
+                  void run("dav", () => api("/api/mount?webdav_only=1", {}))
+                }
+                loading={busy === "dav"}
+              >
+                仅启动 WebDAV
+              </Button>
+            )}
             {mounted && (
               <Button
                 size="large"
@@ -298,9 +318,13 @@ export default function Overview({
               {
                 key: "webdav",
                 label: "WebDAV",
-                children: status.webdav || "挂载后启动",
+                children: status.webdav ? (
+                  <Typography.Text copyable>{status.webdav}</Typography.Text>
+                ) : (
+                  "未启动"
+                ),
               },
-              { key: "version", label: "应用版本", children: status.version },
+              { key: "version", label: "应用版本", children: displayVersion(status.version) },
             ]}
           />
         </Card>

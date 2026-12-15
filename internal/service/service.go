@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +105,15 @@ func (s *Service) set(p Phase, msg, errMsg string) {
 
 // Status 返回当前状态。
 func (s *Service) Status() Status {
+	return s.status(true)
+}
+
+// TrayStatus 不复制上传队列，也不需要在未挂载时读取盘符设置。
+func (s *Service) TrayStatus() Status {
+	return s.status(false)
+}
+
+func (s *Service) status(details bool) Status {
 	s.mu.Lock()
 	st := Status{Phase: s.phase, Message: s.message, Error: s.errMsg}
 	if !s.since.IsZero() {
@@ -114,15 +121,15 @@ func (s *Service) Status() Status {
 	}
 	dav, set, mapped, fsys := s.dav, s.settings, s.mapped, s.fs
 	s.mu.Unlock()
-	if fsys != nil {
+	if details && fsys != nil {
 		u := fsys.UploadStats()
 		st.Uploads = &u
 	}
-	if dav != nil && dav.Running() {
+	if details && dav != nil && dav.Running() {
 		st.ServerRunning = true
-		st.WebDAV = "http://" + net.JoinHostPort(set.Host, strconv.Itoa(set.Port)) + "/"
+		st.WebDAV = set.WebDAVURL()
 	}
-	if set.Drive == "" {
+	if details && dav == nil {
 		set.Drive = s.store.Get().Mount.Drive
 	}
 	st.Drive = set.Drive

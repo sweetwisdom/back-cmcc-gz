@@ -33,10 +33,10 @@
         "info": {
           "0409": {
             "CompanyName": "mCloudMount",
-            "FileDescription": "mCloudMount 云盘挂载",
-            "InternalName": "mcloudmount",
+            "FileDescription": "mCloudMount CLI",
+            "InternalName": "mcloudmount-cli",
             "LegalCopyright": "MIT License",
-            "OriginalFilename": "mcloudmount.exe",
+            "OriginalFilename": "mcloudmount-cli.exe",
             "ProductName": "mCloudMount",
             "ProductVersion": "dev"
           }

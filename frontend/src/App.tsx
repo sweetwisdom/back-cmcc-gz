@@ -22,7 +22,7 @@ import {
   ScrollText,
   Settings as SettingsIcon,
 } from "lucide-react";
-import { api, errorText } from "./api";
+import { api, displayVersion, errorText } from "./api";
 import { usePoll } from "./usePoll";
 import Overview from "./Overview";
 import Backups from "./Backups";
@@ -160,7 +160,9 @@ export default function App() {
           <Button type="text" icon={<Power size={16} />} onClick={quit}>
             退出程序
           </Button>
-          <span className="version">{status?.version || "mCloudMount"}</span>
+          <span className="version">
+            {status?.version ? "mCloudMount " + displayVersion(status.version) : "mCloudMount"}
+          </span>
         </div>
       </Layout.Sider>
       <Layout className="main-layout">
@@ -215,7 +217,9 @@ export default function App() {
                   </div>
                 </>
               )}
-              {view === "settings" && <Settings status={status} />}
+              {view === "settings" && (
+                <Settings status={status} refreshStatus={refresh} />
+              )}
               {view === "logs" && <Logs />}
             </>
           )}

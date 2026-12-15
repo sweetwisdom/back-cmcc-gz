@@ -13,7 +13,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -27,11 +26,7 @@ import (
 	"mcloudmount/internal/vfs"
 )
 
-var attachOnce sync.Once
-
-func attachConsole() { attachOnce.Do(func() { platform.AttachParentConsole() }) }
-
-func printUsage() { fmt.Printf(usage, version, config.Dir()) }
+func printUsage() { fmt.Printf(usage, displayVersion(), config.Dir()) }
 
 func openStore() (*config.Store, bool) {
 	store, err := config.Open("")
@@ -47,7 +42,7 @@ func cliLogs(store *config.Store, level string) {
 	if level == "" {
 		level = "WARNING"
 	}
-	logx.Setup(logx.Options{Level: level, File: logFile(), Console: true})
+	logx.Setup(logx.Options{Level: level, File: filepath.Join(config.LegacyDir(), "logs", "mcloudmount.log"), Console: true})
 	_ = store
 }
 
@@ -135,7 +130,7 @@ func instanceRequest(store *config.Store, method, path string) (map[string]any, 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return nil, errNoInstance
+		return nil, fmt.Errorf("后台服务未运行: %w", err)
 	}
 	defer resp.Body.Close()
 	var out map[string]any
@@ -195,7 +190,7 @@ func cmdStatus(args []string) int {
 		}
 		return "否"
 	}
-	fmt.Println("版本:      ", version)
+	fmt.Println("版本:      ", displayVersion())
 	if acct.LoggedIn() {
 		state := "有效"
 		if out["expired"] == true {
@@ -207,7 +202,7 @@ func cmdStatus(args []string) int {
 		}
 		fmt.Println("）")
 	} else {
-		fmt.Println("账号:       未登录（运行 mcloudmount login）")
+		fmt.Println("账号:       未登录（运行 mcloudmount-cli login）")
 	}
 	fmt.Println("后台服务:  ", yes(out["running"]))
 	fmt.Println("盘符:      ", cfg.Mount.Drive, "已挂载:", yes(out["mounted"]))
@@ -326,7 +321,7 @@ func cmdLs(args []string) int {
 	}
 	cliLogs(store, "")
 	if !store.Account().LoggedIn() {
-		fmt.Fprintln(os.Stderr, "尚未登录，请先运行 mcloudmount login")
+		fmt.Fprintln(os.Stderr, "尚未登录，请先运行 mcloudmount-cli login")
 		return 1
 	}
 	client := cloud.New(store)

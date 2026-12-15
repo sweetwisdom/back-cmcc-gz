@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // 旧版本使用的固定 WebDAV 密码。检测到后会自动替换为随机密码。
@@ -84,6 +87,24 @@ type MountSettings struct {
 	Host        string `json:"host"`
 	DavUser     string `json:"dav_user"`
 	DavPassword string `json:"dav_password"`
+}
+
+// WebDAVURL 只包含连接地址，不拼入认证信息。
+func (m MountSettings) WebDAVURL() string {
+	return "http://" + net.JoinHostPort(m.Host, strconv.Itoa(m.Port)) + "/"
+}
+
+func ValidateDAVCredentials(user, password string) error {
+	if strings.TrimSpace(user) == "" || strings.Contains(user, ":") || strings.ContainsFunc(user, unicode.IsControl) {
+		return errors.New("WebDAV 用户名不能为空，不能包含冒号或控制字符")
+	}
+	if strings.TrimSpace(password) == "" || strings.ContainsFunc(password, unicode.IsControl) {
+		return errors.New("WebDAV 密码不能为空或包含控制字符")
+	}
+	if password == legacyDavPassword {
+		return errors.New("请换用其他密码，旧版默认密码会被自动重置")
+	}
+	return nil
 }
 
 // Config 是完整配置。
@@ -340,6 +361,13 @@ func (s *Store) Account() Account {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.cfg.Account.Clone()
+}
+
+// LoggedIn 供托盘轮询使用，避免每秒复制完整账号数据。
+func (s *Store) LoggedIn() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg.Account.LoggedIn()
 }
 
 // Update 在锁内修改配置并写盘。fn 返回错误时不做任何修改。

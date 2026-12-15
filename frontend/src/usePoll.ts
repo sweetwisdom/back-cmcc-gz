@@ -36,16 +36,20 @@ export function usePoll<T>(
     setData(undefined);
     setError("");
     setLoading(false);
-    void refresh();
-    const tick = setInterval(() => {
-      if (!current.current || current.current.signal.aborted) void refresh();
-    }, interval);
-    // 请求结束后允许下一轮刷新；隐藏时取消当前读取。
+    let tick: number | undefined;
+    // 隐藏时同时移除轮询定时器，恢复时立即重新读取。
     const visible = () => {
-      if (document.hidden) {
+      window.clearInterval(tick);
+      if (document.hidden || !enabled) {
         current.current?.abort();
-      } else void refresh();
+        return;
+      }
+      void refresh();
+      tick = window.setInterval(() => {
+        if (!current.current) void refresh();
+      }, interval);
     };
+    visible();
     document.addEventListener("visibilitychange", visible);
     return () => {
       clearInterval(tick);

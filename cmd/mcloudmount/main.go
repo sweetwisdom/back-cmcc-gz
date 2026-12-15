@@ -1,73 +1,40 @@
-// mCloudMount：把移动云盘挂载为 Windows 本地盘符。
-//
-// 不带参数运行时启动后台服务与托盘；桌面入口位于 cmd/mcloudmount-desktop。
+// mcloudmount-cli 是控制台启动器。业务命令在同目录的桌面程序内执行。
 package main
 
 import (
-	"fmt"
 	"os"
-	"strings"
+	"os/signal"
+	"path/filepath"
 )
 
-// version 在构建时通过 -ldflags "-X main.version=..." 注入。
-var version = "dev"
-
-const usage = `mCloudMount %s —— 把移动云盘挂载为本地盘符
-
-用法:
-  mcloudmount-cli                 启动后台服务与托盘（浏览器访问需先开启）
-  mcloudmount-cli --background    后台启动，不打开浏览器
-  mcloudmount-cli <命令> [参数]
-
-命令:
-  login [-phone 手机号]           短信验证码登录
-  logout                          退出登录并清除本机登录信息
-  status [-json]                  显示登录与挂载状态
-  mount [-drive Z:] [-webdav-only] 前台挂载，按 Ctrl+C 卸载并退出
-  umount                          卸载盘符（后台服务运行时通知它卸载）
-  ls [路径]                       列出云盘目录，例如 ls /我的文档
-  setup-webclient                 优化 Windows WebClient（需管理员权限）
-  version                         显示版本
-  help                            显示本帮助
-
-数据目录: %s（可用环境变量 MCLOUDMOUNT_HOME 修改）
-`
-
 func main() {
-	args := os.Args[1:]
-	cmd := ""
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		cmd, args = args[0], args[1:]
+	self, err := os.Executable()
+	if err != nil {
+		fail(err)
 	}
-	if cmd == "" {
-		os.Exit(runApp(args))
+	target := filepath.Join(filepath.Dir(self), "mcloudmount.exe")
+	// 防止启动器被误命名为主程序后不断启动自身。
+	if src, err := os.Stat(self); err == nil {
+		if dst, err := os.Stat(target); err == nil && os.SameFile(src, dst) {
+			fail(os.ErrInvalid)
+		}
 	}
-	// GUI 版本（-H windowsgui）从命令行运行子命令时，连接到父进程的控制台以便输出
-	attachConsole()
-	var code int
-	switch cmd {
-	case "login":
-		code = cmdLogin(args)
-	case "logout":
-		code = cmdLogout(args)
-	case "status":
-		code = cmdStatus(args)
-	case "mount":
-		code = cmdMount(args)
-	case "umount", "unmount":
-		code = cmdUmount(args)
-	case "ls":
-		code = cmdLs(args)
-	case "setup-webclient":
-		code = cmdSetupWebClient(args)
-	case "version", "--version", "-v":
-		fmt.Println("mCloudMount", version)
-	case "help", "-h", "--help":
-		printUsage()
-	default:
-		fmt.Fprintf(os.Stderr, "未知命令: %s\n\n", cmd)
-		printUsage()
-		code = 2
+	// Windows 将 Ctrl+C 发给共享控制台的两个进程。等待主程序完成卸载。
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+	child, err := os.StartProcess(target, append([]string{target, "--cli"}, os.Args[1:]...), &os.ProcAttr{
+		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+	})
+	if err != nil {
+		fail(err)
 	}
-	os.Exit(code)
+	state, err := child.Wait()
+	if err != nil {
+		fail(err)
+	}
+	os.Exit(state.ExitCode())
+}
+
+func fail(err error) {
+	_, _ = os.Stderr.WriteString("无法运行 mCloudMount，请将 mcloudmount-cli.exe 和 mcloudmount.exe 放在同一目录。\n" + err.Error() + "\n")
+	os.Exit(1)
 }

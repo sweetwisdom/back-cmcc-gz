@@ -4,7 +4,7 @@
 
 - React + TypeScript + Ant Design + Lucide；pnpm + Vite。依赖版本由 `frontend/pnpm-lock.yaml` 锁定。
 - MyGo 固定为 `v1.0.0-beta.12`，要求 Go 1.27.3。Windows 需要 WebView2 Runtime，Windows 11 已包含。
-- `cmd/mcloudmount-desktop` 是桌面入口，`cmd/mcloudmount` 保留控制台命令。
+- `cmd/mcloudmount-desktop` 负责桌面和命令行处理，`cmd/mcloudmount` 是同目录的控制台启动器。
 - `internal/apphost` 共用后台生命周期；备份与挂载始终在 Go 中运行，不依赖前端计时器。
 - React 页面构建进 `internal/panel/web` 并嵌入 exe。桌面与浏览器共用页面和 HTTP 业务接口，不重复实现云盘功能。
 
@@ -16,7 +16,7 @@ go tool mygo generate
 pnpm --dir frontend build
 go test -p 1 ./...
 go vet ./...
-.\build.ps1 -Version 1.1.0
+.\build.ps1
 ```
 
 前端热更新：先构建并启动桌面程序，在桌面设置里显式开启浏览器访问，然后运行 `pnpm --dir frontend dev`，使用浏览器访问 `http://127.0.0.1:5173`。Vite 仅监听本机，开发代理移除 Origin 并重写 Host，生产服务仍执行原有校验。
@@ -27,7 +27,7 @@ go vet ./...
 
 - 正常启动显示 1200×800 的窗口，最小 960×640，MyGo 记住窗口位置和尺寸。
 - 关闭窗口隐藏到托盘，备份继续；再次启动或点击托盘恢复。`--background`、旧参数 `--no-browser` 不弹窗口。
-- 桌面入口用 MyGo 托盘，CLI 常驻模式沿用现有托盘，两个事件循环不混用。
+- CLI 与桌面程序共用 MyGo 托盘，普通子命令在申请单实例锁前执行。
 - 托盘退出或侧栏退出会卸载盘符，停止后台任务，关闭数据库和日志；注销和关机同步执行清理。
 - 本地目录使用带所属窗口的 MyGo 原生选择器，取消不改输入。浏览器保留原生选择接口与手动输入。
 - 云盘文件页与备份目录选择共用 CloudBrowser；备份模式只显示目录，支持面包屑、上一级、刷新、新建文件夹和选择当前目录。
@@ -51,7 +51,32 @@ CLI 从当前数据目录的 `panel-session` 读取启动令牌，通过请求�
 
 构建只交付 Windows x64 桌面 exe、CLI exe、说明与 ZIP，不制作安装器，不清理已有 data，不打包用户数据。回滚时完全退出新程序，换回旧 exe 并保留 data；旧版本忽略新增配置字段。源码基线为提交 9df5f81。
 
-## 本次验证记录（2026-12-13）
+## 1.2.0 后台运行与版本（2026-12-14）
+
+- 工作台按需创建。最小化和隐藏时调用 `SetMemoryTarget(MemoryLow)`，取消前端轮询。每隔 30 秒检查是否仍有面板传输，空闲则请求 `Suspend`。显示或还原时取消旧定时器，调用 `Resume`，恢复正常内存目标。低内存模式为系统提示，实际回收量由 WebView2 决定。
+- CLI 从自身位置查找主程序，转发参数和标准流并等待退出。只需部署一份前端资源、云盘逻辑和数据库驱动。命令行工具升级、回滚均须与主程序配套。
+- `mygo.json` 为唯一版本来源。构建可用 `-Version`（PowerShell）或 `VERSION`（Bash）校验预期值。CI 校验标签，两个 EXE 的文件版本在构建时自动生成。
+
+Windows x64 验证结果（2026-12-14）
+
+| 检查 | 结果 |
+| --- | --- |
+| 体积（1.1.1 → 1.2.0） | CLI 14.08 → 1.62 MiB，桌面 18.94 → 19.01 MiB，ZIP 14.00 → 8.70 MiB |
+| 后台启动 | 隔离配置、无登录任务时无 WebView2 子进程，首次打开窗口后创建。启动后一次采样主进程工作集约 25 MiB |
+| 窗口恢复 | Windows 实测隐藏、最小化各等待 30 秒后挂起，重新打开可恢复。页面挂起期间 CLI 可查询后台状态 |
+| 传输保护 | MyGo 模拟窗口测试覆盖传输时延迟挂起、传输结束后挂起、快速恢复取消计时 |
+| 控制台 | 帮助、版本、中文和带引号的参数、重定向输入输出、错误退出码、主程序缺失提示均通过 |
+| 发布包 | 两个 EXE 的文件版本与产品版本均为 1.2.0，ZIP 与目录内的交付文件逐个校验一致 |
+
+## 1.1.1 本机连接与交付（2026-12-14）
+
+- 浏览器面板监听不代表 WebDAV 已启动。设置页分别展示并支持复制两个服务的地址。浏览器地址使用实际监听端口，不包含桌面会话令牌。
+- 概览和设置通过 `POST /api/mount?webdav_only=1` 复用 CLI 的独立 WebDAV 模式，停止沿用 `POST /api/unmount`。独立模式按需启动，退出后不自动恢复。
+- `GET /api/settings` 增加 `panel_url` 和 `webdav_url`。停止服务后可通过原设置接口修改 `webdav_user` 和 `webdav_password`。密码按原值保存，旧版固定密码会被拒绝以防配置补全逻辑将其重置。
+- Edge 验证地址复制、保存与刷新、独立启停。使用隔离配置在本机 8380 端口只读访问真实云盘，PROPFIND 返回 207。旧密码失效与错误凭据返回 401 已用模拟云盘验证。
+- 构建使用 `build/staging` 临时目录。每次同时交付 `dist/mcloudmount-desktop-windows-amd64/` 可运行目录和版本 ZIP，提供目录、桌面程序与 ZIP 链接。
+
+## 验证记录（2026-12-13）
 
 - 前端 TypeScript 校验、Vite 生产构建、Go 全包测试、Windows 与 Linux 目标静态检查通过。
 - 新增测试覆盖旧版 SQLite 名称列升级、名称持久化、只改名称保留索引、关闭任务不启动、旧请求缺少 Enabled 时保持暂停状态，以及 API 会话与 Web 开关。

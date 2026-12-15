@@ -351,6 +351,33 @@ input {
 .settings-form {
   max-width: 880px;
 }
+.dav-control, .service-address {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dav-control {
+  justify-content: space-between;
+}
+.service-address, .dav-hint {
+  color: #586b85;
+  font-size: 13px;
+}
+.setting-row .service-address {
+  margin-top: 8px;
+}
+.service-address code {
+  padding: 4px 8px;
+  background: #f4f7fc;
+  font-size: 13px;
+}
+.dav-hint {
+  margin: 8px 0 20px;
+}
+.settings-form .form-grid {
+  row-gap: 0;
+}
 .setting-row {
   display: flex;
   justify-content: space-between;

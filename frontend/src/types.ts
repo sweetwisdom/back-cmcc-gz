@@ -47,6 +47,9 @@ export interface CloudFile {
   updated: string | number;
 }
 export interface Settings {
+  panel_url: string;
+  web_access: boolean;
+  webdav_url: string;
   autostart: boolean;
   autostart_supported: boolean;
   auto_mount: boolean;

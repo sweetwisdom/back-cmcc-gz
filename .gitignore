@@ -19,6 +19,7 @@ config.json.bad
 /frontend/*.tsbuildinfo
 /.mygo/
 /build/
+/cmd/mcloudmount/rsrc_windows_amd64.syso
 
 # 编辑器
 .vscode/

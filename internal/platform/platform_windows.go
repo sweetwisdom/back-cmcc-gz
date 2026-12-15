@@ -417,12 +417,23 @@ func AttachParentConsole() bool {
 	if r == 0 {
 		return false
 	}
-	if f, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
-		os.Stdout = f
-		os.Stderr = f
-	}
-	if f, err := os.OpenFile("CONIN$", os.O_RDONLY, 0); err == nil {
-		os.Stdin = f
+	// 仅修复无效的控制台句柄，保留启动器传入的管道和重定向文件。
+	for _, stream := range []struct {
+		file **os.File
+		name string
+		flag int
+	}{
+		{&os.Stdin, "CONIN$", os.O_RDONLY},
+		{&os.Stdout, "CONOUT$", os.O_WRONLY},
+		{&os.Stderr, "CONOUT$", os.O_WRONLY},
+	} {
+		kind, err := windows.GetFileType(windows.Handle((*stream.file).Fd()))
+		if err == nil && kind != windows.FILE_TYPE_CHAR {
+			continue
+		}
+		if f, err := os.OpenFile(stream.name, stream.flag, 0); err == nil {
+			*stream.file = f
+		}
 	}
 	return true
 }

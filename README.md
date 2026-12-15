@@ -4,6 +4,8 @@
 
 MyGo 桌面窗口，React + Ant Design + Lucide 界面，前端内嵌于 exe。Windows 11 可直接运行；Windows 10 需安装 Microsoft WebView2 Runtime。
 
+[下载最新版本](../../releases/latest) · [更新日志](CHANGELOG.md)
+
 ## 功能
 
 - **自动备份**：多个本地目录单向备份到个人云盘，无需挂载或安装额外驱动。
@@ -28,7 +30,9 @@ MyGo 桌面窗口，React + Ant Design + Lucide 界面，前端内嵌于 exe。W
 
 关闭桌面窗口会隐藏到托盘，备份继续；点击托盘或再次启动会恢复窗口。要退出请在托盘菜单或工作台左下角点击「退出程序」，盘符会先被卸载。
 
-> 压缩包内另有 `mcloudmount-cli.exe`，用于命令行操作；桌面程序通过 `--background` 可仅启动托盘，不弹窗口。
+开机自启或使用 `--background` 时，第一次打开工作台才会创建 WebView2。窗口最小化或隐藏后停止界面轮询并切换到低内存模式，30 秒后尝试挂起页面。有面板上传或下载时会延后检查。恢复窗口时立即刷新，自动备份与 WebDAV 独立运行。
+
+> **CLI 用户请保留两个 EXE。** 自 1.2.0 起，`mcloudmount-cli.exe` 调用同目录的 `mcloudmount.exe` 执行命令。升级时请一起替换，保留 `data` 目录。
 
 ## 自动备份
 
@@ -43,6 +47,8 @@ MyGo 桌面窗口，React + Ant Design + Lucide 界面，前端内嵌于 exe。W
 - 这是本地增量备份。仅在云端删除或改动文件不会触发本地监听。需要重新核对整个目录时可编辑并重新保存任务。
 
 ## 命令行
+
+在解压目录打开终端。使用 `mcloudmount-cli --help` 查看命令，使用 `mcloudmount-cli --version` 核对版本。普通子命令无需提前启动桌面程序，也不会打开界面。
 
 ```
 mcloudmount.exe                  启动桌面工作台
@@ -93,8 +99,13 @@ Windows WebClient 默认限制单个文件 50 MB。点击「一键优化」后�
 **资源管理器里看不到刚在别处修改的文件**
 目录列表有短暂缓存，按 F5 刷新即可；通过控制面板做的修改会立即生效。
 
-**其他 WebDAV 客户端**
-挂载后，本机 WebDAV 服务（默认 `http://127.0.0.1:8380/`）也可以被 RaiDrive、PotPlayer 等客户端使用，用户名和密码见「设置 → WebDAV 连接信息」。服务只监听 127.0.0.1，外部设备无法访问。
+**本机 WebDAV 连接被拒绝**
+
+登录后在「设置 → 盘符与 WebDAV」点击「启动 WebDAV」，等状态变为「运行中」，复制 WebDAV 地址（默认 `http://127.0.0.1:8380/`）给本机客户端。也可以从概览页「仅启动 WebDAV」。单独启动不映射盘符，退出程序后服务停止。挂载盘符会自动启动 WebDAV。
+
+如果客户端提示 401，请核对 WebDAV 用户名与密码。修改前先停止 WebDAV 或卸载盘符，编辑后点击「保存并启动 WebDAV」，再更新客户端凭据。需要从独立服务切换到盘符时，先停止服务再挂载。
+
+浏览器面板地址可在「设置 → 启动与访问」复制（默认 `http://127.0.0.1:8390/`）。浏览器访问默认关闭，开启并保存后生效，和 WebDAV 启停互相独立。
 
 ## 安全说明
 
@@ -116,15 +127,15 @@ GOOS=windows go vet ./...
 ./build.sh                          # 交叉编译 Windows amd64 到 dist/
 ```
 
-Windows 上可运行 `.\build.ps1`。推送 `v*` 标签时，GitHub Actions 会自动构建并发布 Release。
+Windows 上可运行 `.\build.ps1`。每次构建同时交付可直接运行的 `dist/mcloudmount-desktop-windows-amd64/` 文件夹和 `dist/mcloudmount-<版本>-desktop-windows-amd64.zip`，文件夹内双击 `mcloudmount.exe` 即可。打包时排除 data。推送 `v*` 标签时，GitHub Actions 会自动构建并发布 Release。
 
-桌面 exe 图标由 MyGo 根据 `winres/icon.png` 生成。架构、开发与回滚细节见 [桌面迁移说明](docs/desktop-migration.md)。
+发布前在 `mygo.json` 中设置语义化版本号 `X.Y.Z` 并更新 [更新日志](CHANGELOG.md)。构建时从该文件读取版本，GitHub Actions 会校验发布标签 `vX.Y.Z`。Windows 文件资源分别由 MyGo 和锁定版本的 go-winres 生成。架构、开发与回滚细节见 [桌面迁移说明](docs/desktop-migration.md)。
 
 ### 目录结构
 
 ```
-cmd/mcloudmount-desktop  MyGo 桌面入口与原生目录选择
-cmd/mcloudmount      控制台常驻模式与命令行子命令
+cmd/mcloudmount-desktop  MyGo 工作台、托盘和命令行处理
+cmd/mcloudmount      轻量控制台启动器
 frontend            React + TypeScript + Ant Design + Lucide
 internal/apphost    桌面与 CLI 共用的后台服务生命周期
 internal/cloud       移动云盘接口：登录、签名与传输加密、列表、上传、下载
@@ -135,7 +146,6 @@ internal/davserver   WebDAV 服务（Digest/Basic 认证、Host 校验、Windows
 internal/service     挂载流程编排与健康检查
 internal/panel       控制面板（HTTP API + 内嵌网页）
 internal/platform    Windows 相关：映射盘符、WebClient、开机自启、UAC 提权
-internal/tray        托盘图标
 internal/icon        运行时绘制的程序图标
 internal/logx        日志（内存缓冲 + 滚动文件）
 ```

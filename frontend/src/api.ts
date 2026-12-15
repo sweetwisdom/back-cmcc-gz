@@ -1,3 +1,5 @@
+export const displayVersion = (v: string) => (/^\d/.test(v) ? "v" + v : v);
+
 export async function api<T = { ok: boolean }>(
   path: string,
   body?: unknown,
